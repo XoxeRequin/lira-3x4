@@ -24,12 +24,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Instalar dependências
-      - name: Instalar dependências
+      - name: Instalar dependencias
         run: npm install --legacy-peer-deps
-      - name: Build de produção
+      - name: Build de producao
         run: npm run build
-      - name: Upload do artefato dist/
+      - name: Upload do artefato dist
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
