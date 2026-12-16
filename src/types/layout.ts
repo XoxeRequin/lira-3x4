@@ -10,7 +10,7 @@ export const PHOTO_3X4_H = 1200; // 4.00 cm @ 300 ppcm
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
 
-export const DEFAULT_CALENDAR_ASSET_URL = '/assets/aistudio/2027_24946e14.png';
+export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_24946e14.png`;
 
 export const STORAGE_KEYS = {
   CALENDAR_DATA_URL: 'lira_lab_calendar_2027_v1',
