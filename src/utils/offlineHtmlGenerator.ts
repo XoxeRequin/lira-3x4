@@ -1,4 +1,4 @@
-import { LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
+import { FAVICON_DATA_URI, LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
 
 /**
  * Generates a 100% self-contained single-file HTML application
@@ -20,6 +20,8 @@ export function buildStandaloneOfflineHtml(options: {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="${FAVICON_DATA_URI}" />
+<link rel="apple-touch-icon" href="${FAVICON_DATA_URI}" />
 <title>Lira Lab 3x4 — Montagem com Calendário (300 ppcm)</title>
 <style>
   :root {

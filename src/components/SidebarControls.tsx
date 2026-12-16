@@ -232,7 +232,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 onClick={onLoadSamplePhoto}
                 className="text-[11px] font-medium text-amber-400 hover:text-amber-300 underline underline-offset-2 cursor-pointer"
               >
-                Carregar foto teste
+                Carregar foto
               </button>
             )}
           </div>
