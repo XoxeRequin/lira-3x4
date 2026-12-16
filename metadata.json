@@ -1,0 +1,6 @@
+{
+  "name": "Lira Lab 3x4 — Montagem com Calendário",
+  "description": "Montagem rápida de folha 10×15 cm a 300 ppcm com 6 fotos 3×4 cm e calendário de bolso para laboratório fotográfico.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
