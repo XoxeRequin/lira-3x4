@@ -1,10 +1,14 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CopyCheck,
   Crop,
   Grid3X3,
   Layers,
+  Plus,
   RotateCcw,
   Save,
   Sliders,
@@ -12,6 +16,7 @@ import {
   Type,
   Upload,
   UserSquare2,
+  X,
 } from 'lucide-react';
 import {
   CutLinesMode,
@@ -23,6 +28,7 @@ import {
   POLAROID_ALL_PRELOADED_FONTS,
   POLAROID_EXTRA_FONTS,
   POLAROID_FONTS,
+  PolaroidBulkItem,
   PolaroidFontFamily,
   PPCM,
   PPMM,
@@ -39,10 +45,19 @@ interface SidebarControlsProps {
   photoPreviewUrl: string | null;
   polaroidCroppedPreviewUrl: string | null;
   photoDimensions: { w: number; h: number } | null;
+  polaroidBulkItems?: PolaroidBulkItem[];
+  selectedBulkId?: string | null;
   onSelectPhotoFile: (file: File) => void;
+  onSelectPhotoFiles?: (files: File[]) => void;
   onLoadSamplePhoto: () => void;
   onClearPhoto: () => void;
   onOpenPolaroidCrop: () => void;
+  onSelectBulkItem?: (id: string) => void;
+  onRemoveBulkItem?: (id: string) => void;
+  onClearBulkItems?: () => void;
+  onUpdateSelectedBulkItem?: (patch: Partial<PolaroidBulkItem>) => void;
+  onApplyStyleToAllBulk?: () => void;
+  onOpenBulkItemCrop?: (id: string) => void;
   calendarName: string | null;
   isCustomCalendar: boolean;
   onSelectCalendarFile: (file: File) => void;
@@ -159,10 +174,19 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   photoPreviewUrl,
   polaroidCroppedPreviewUrl,
   photoDimensions,
+  polaroidBulkItems = [],
+  selectedBulkId = null,
   onSelectPhotoFile,
+  onSelectPhotoFiles,
   onLoadSamplePhoto,
   onClearPhoto,
   onOpenPolaroidCrop,
+  onSelectBulkItem,
+  onRemoveBulkItem,
+  onClearBulkItems,
+  onUpdateSelectedBulkItem,
+  onApplyStyleToAllBulk,
+  onOpenBulkItemCrop,
   calendarName,
   isCustomCalendar,
   onSelectCalendarFile,
@@ -172,6 +196,13 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 }) => {
   const isCalMode = mode === '3x4_cal';
   const isPolaroid = mode === 'polaroid';
+  const isPolaroidBulk = isPolaroid && polaroidBulkItems.length > 0;
+  const selectedBulkIndex = isPolaroidBulk
+    ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
+    : -1;
+  const selectedBulkItem =
+    selectedBulkIndex >= 0 ? polaroidBulkItems[selectedBulkIndex] : null;
+
   const spec = getModeGridSpec(mode);
   const dims = getSheetDimensions(mode, config.orientation);
   const totalPhotos = spec.cols * spec.rows;
@@ -193,12 +224,58 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [styleAppliedMsg, setStyleAppliedMsg] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const calInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setCustomFontStatus(null);
+  }, [selectedBulkId]);
+
+  const activeCaption = selectedBulkItem
+    ? selectedBulkItem.caption
+    : config.polaroidCaption;
+  const activeFont = selectedBulkItem ? selectedBulkItem.font : config.polaroidFont;
+  const activeFontSizeMm = selectedBulkItem
+    ? selectedBulkItem.fontSizeMm
+    : config.polaroidFontSizeMm;
+  const activeTextColor = selectedBulkItem
+    ? selectedBulkItem.textColor
+    : config.polaroidTextColor;
+  const activeCaptionOffsetYMm = selectedBulkItem
+    ? selectedBulkItem.captionOffsetYMm
+    : config.polaroidCaptionOffsetYMm;
+
+  const updatePolaroidCaptionFields = (patch: {
+    caption?: string;
+    font?: PolaroidFontFamily;
+    fontSizeMm?: number;
+    textColor?: string;
+    captionOffsetYMm?: number;
+  }) => {
+    if (isPolaroidBulk && selectedBulkItem && onUpdateSelectedBulkItem) {
+      onUpdateSelectedBulkItem(patch);
+    } else {
+      onChangeConfig((prev) => ({
+        ...prev,
+        ...(patch.caption !== undefined ? { polaroidCaption: patch.caption } : {}),
+        ...(patch.font !== undefined ? { polaroidFont: patch.font } : {}),
+        ...(patch.fontSizeMm !== undefined
+          ? { polaroidFontSizeMm: patch.fontSizeMm }
+          : {}),
+        ...(patch.textColor !== undefined
+          ? { polaroidTextColor: patch.textColor }
+          : {}),
+        ...(patch.captionOffsetYMm !== undefined
+          ? { polaroidCaptionOffsetYMm: patch.captionOffsetYMm }
+          : {}),
+      }));
+    }
+  };
+
   const isCustomPolaroidFont = !POLAROID_ALL_PRELOADED_FONTS.some(
-    (f) => f.id.toLowerCase() === config.polaroidFont.toLowerCase()
+    (f) => f.id.toLowerCase() === activeFont.toLowerCase()
   );
 
   const handleLoadCustomFont = async () => {
@@ -209,10 +286,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     const res = await ensureGoogleFontLoaded(raw, 400);
     setIsLoadingCustomFont(false);
     if (res.ok) {
-      onChangeConfig((prev) => ({
-        ...prev,
-        polaroidFont: res.fontName,
-      }));
+      updatePolaroidCaptionFields({ font: res.fontName });
       setCustomFontInput(res.fontName);
       setCustomFontStatus({
         type: 'success',
@@ -224,6 +298,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         text: `Não foi possível carregar "${res.fontName || raw}". Verifique o nome exato no Google Fonts.`,
       });
     }
+  };
+
+  const handleApplyStyleToAllClick = () => {
+    if (!onApplyStyleToAllBulk || !isPolaroidBulk) return;
+    onApplyStyleToAllBulk();
+    setStyleAppliedMsg(`Estilo aplicado a ${polaroidBulkItems.length} fotos`);
+    window.setTimeout(() => {
+      setStyleAppliedMsg(null);
+    }, 2600);
   };
 
   const toggle = (key: string) =>
@@ -240,6 +323,21 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     const file = e.dataTransfer.files?.[0];
     if (file && file.type.startsWith('image/')) {
       callback(file);
+    }
+  };
+
+  const handlePhotoDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPhotoDragOver(false);
+    const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+      f.type.startsWith('image/')
+    );
+    if (files.length === 0) return;
+    if (isPolaroid && onSelectPhotoFiles) {
+      onSelectPhotoFiles(files);
+    } else {
+      onSelectPhotoFile(files[0]);
     }
   };
 
@@ -265,11 +363,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       <input
         ref={photoInputRef}
         type="file"
+        multiple={isPolaroid}
         accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onSelectPhotoFile(f);
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          if (files.length > 0) {
+            if (isPolaroid && onSelectPhotoFiles) {
+              onSelectPhotoFiles(files);
+            } else {
+              onSelectPhotoFile(files[0]);
+            }
+          }
           e.target.value = '';
         }}
       />
@@ -298,10 +403,12 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               {isCalMode
                 ? 'Foto 3×4 do Cliente (já cortada)'
                 : isPolaroid
-                  ? 'Foto Polaroid (Recorte 1:1)'
+                  ? isPolaroidBulk
+                    ? `Lote Polaroid (${polaroidBulkItems.length} fotos)`
+                    : 'Foto Polaroid (Recorte 1:1 ou Lote)'
                   : `Foto ${spec.labelShort} do Cliente`}
             </span>
-            {!photoPreviewUrl && (
+            {!photoPreviewUrl && !isPolaroidBulk && (
               <button
                 type="button"
                 onClick={onLoadSamplePhoto}
@@ -312,90 +419,191 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             )}
           </div>
 
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setPhotoDragOver(true);
-            }}
-            onDragLeave={() => setPhotoDragOver(false)}
-            onDrop={(e) => handleFileDrop(e, onSelectPhotoFile, setPhotoDragOver)}
-            onClick={() => photoInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+          {isPolaroidBulk ? (
+            <div className="space-y-2">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setPhotoDragOver(true);
+                }}
+                onDragLeave={() => setPhotoDragOver(false)}
+                onDrop={handlePhotoDrop}
+                className={`rounded-lg border p-2.5 space-y-2 transition-colors ${
+                  photoDragOver
+                    ? 'border-amber-400 bg-amber-500/10'
+                    : 'border-[#262C37] bg-[#0E1116]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar mais fotos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearBulkItems}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Limpar lote</span>
+                  </button>
+                </div>
+
+                <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
+                  {polaroidBulkItems.map((item, idx) => {
+                    const active = item.id === selectedBulkId;
+                    return (
+                      <div
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onSelectBulkItem?.(item.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectBulkItem?.(item.id);
+                          }
+                        }}
+                        className={`flex items-center gap-2 p-1.5 rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-500/15 border-amber-500/50 text-zinc-100'
+                            : 'bg-[#0B0D10] border-[#222731] text-zinc-300 hover:border-zinc-600'
+                        }`}
+                      >
+                        <img
+                          src={item.objectUrl}
+                          alt={`Miniatura ${idx + 1}`}
+                          className="w-8 h-8 rounded object-cover bg-white shrink-0 border border-[#2C3340]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-mono font-bold px-1 rounded ${
+                                active
+                                  ? 'bg-amber-500 text-zinc-950'
+                                  : 'bg-[#1A1F28] text-zinc-400'
+                              }`}
+                            >
+                              #{idx + 1}
+                            </span>
+                            <span className="text-[11px] font-medium truncate">
+                              {item.fileName}
+                            </span>
+                          </div>
+                          {item.caption.trim() && (
+                            <p className="text-[10px] text-zinc-400 truncate mt-0.5">
+                              {item.caption.trim()}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          title="Remover foto da fila"
+                          aria-label={`Remover Polaroid #${idx + 1}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveBulkItem?.(item.id);
+                          }}
+                          className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              onDragOver={(e) => {
                 e.preventDefault();
-                photoInputRef.current?.click();
-              }
-            }}
-            className={`rounded-lg border border-dashed p-3 transition-colors cursor-pointer ${
-              photoDragOver
-                ? 'border-amber-400 bg-amber-500/10'
-                : 'border-[#2E3543] bg-[#0E1116] hover:border-zinc-500'
-            }`}
-          >
-            {activeThumbUrl ? (
-              <div className="flex items-center gap-3">
-                <img
-                  src={activeThumbUrl}
-                  alt={isPolaroid ? 'Miniatura Polaroid' : 'Miniatura da foto'}
-                  referrerPolicy="no-referrer"
-                  className={
-                    isPolaroid
-                      ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
-                      : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
-                  }
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-zinc-100 truncate">
-                    {photoName || 'Foto carregada'}
-                  </p>
-                  {photoDimensions && (
-                    <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
-                      {photoDimensions.w} × {photoDimensions.h} px
+                setPhotoDragOver(true);
+              }}
+              onDragLeave={() => setPhotoDragOver(false)}
+              onDrop={handlePhotoDrop}
+              onClick={() => photoInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  photoInputRef.current?.click();
+                }
+              }}
+              className={`rounded-lg border border-dashed p-3 transition-colors cursor-pointer ${
+                photoDragOver
+                  ? 'border-amber-400 bg-amber-500/10'
+                  : 'border-[#2E3543] bg-[#0E1116] hover:border-zinc-500'
+              }`}
+            >
+              {activeThumbUrl ? (
+                <div className="flex items-center gap-3">
+                  <img
+                    src={activeThumbUrl}
+                    alt={isPolaroid ? 'Miniatura Polaroid' : 'Miniatura da foto'}
+                    referrerPolicy="no-referrer"
+                    className={
+                      isPolaroid
+                        ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
+                        : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
+                    }
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-zinc-100 truncate">
+                      {photoName || 'Foto carregada'}
                     </p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-3 mt-2">
-                    <span className="text-[11px] font-medium text-amber-400 hover:underline">
-                      Substituir
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onClearPhoto();
-                      }}
-                      className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-                    >
-                      Limpar
-                    </button>
+                    {photoDimensions && (
+                      <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                        {photoDimensions.w} × {photoDimensions.h} px
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 mt-2">
+                      <span className="text-[11px] font-medium text-amber-400 hover:underline">
+                        {isPolaroid ? 'Substituir / Enviar Lote' : 'Substituir'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearPhoto();
+                        }}
+                        className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="flex items-center gap-3 py-1">
-                <div className="w-10 h-10 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-zinc-400">
-                  <Upload className="w-4 h-4" />
+              ) : (
+                <div className="flex items-center gap-3 py-1">
+                  <div className="w-10 h-10 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-zinc-400">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-200">
+                      {isPolaroid
+                        ? 'Envie 1 foto (recorte 1:1) ou várias (Lote)'
+                        : `Arraste a foto ${spec.labelShort} ou clique aqui`}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      {isCalMode
+                        ? 'Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)'
+                        : isPolaroid
+                          ? '1 foto abre recorte 1:1 · 2+ fotos ativam Lote Polaroid (.ZIP)'
+                          : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-zinc-200">
-                    {isPolaroid
-                      ? 'Arraste a foto ou clique para recortar 1:1'
-                      : `Arraste a foto ${spec.labelShort} ou clique aqui`}
-                  </p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {isCalMode
-                      ? 'Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)'
-                      : isPolaroid
-                        ? 'Abre o recorte quadrado com zoom out e bordas brancas'
-                        : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
-          {isPolaroid && photoPreviewUrl && (
+          {isPolaroid && !isPolaroidBulk && photoPreviewUrl && (
             <button
               type="button"
               onClick={onOpenPolaroidCrop}
@@ -532,11 +740,65 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       {/* 2. Polaroid Caption Section — only in 'polaroid' */}
       {isPolaroid && (
         <AccordionSection
-          title="Legenda Polaroid (Texto + Emojis)"
+          title={
+            isPolaroidBulk && selectedBulkIndex >= 0
+              ? `Legenda · Polaroid #${selectedBulkIndex + 1} de ${polaroidBulkItems.length}`
+              : 'Legenda Polaroid (Texto + Emojis)'
+          }
           icon={<Type className="w-4 h-4" />}
           isOpen={openSections.caption}
           onToggle={() => toggle('caption')}
         >
+          {isPolaroidBulk && selectedBulkItem && (
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-amber-300">
+                    Editando Polaroid #{selectedBulkIndex + 1} de {polaroidBulkItems.length}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 truncate">
+                    {selectedBulkItem.fileName}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={selectedBulkIndex <= 0}
+                    onClick={() => {
+                      const prev = polaroidBulkItems[selectedBulkIndex - 1];
+                      if (prev) onSelectBulkItem?.(prev.id);
+                    }}
+                    title="Polaroid anterior"
+                    className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedBulkIndex >= polaroidBulkItems.length - 1}
+                    onClick={() => {
+                      const next = polaroidBulkItems[selectedBulkIndex + 1];
+                      if (next) onSelectBulkItem?.(next.id);
+                    }}
+                    title="Próxima Polaroid"
+                    className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenBulkItemCrop?.(selectedBulkItem.id)}
+                className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-300 bg-[#131720] hover:bg-[#1B202C] border border-amber-500/40 rounded-md transition-colors cursor-pointer"
+              >
+                <Crop className="w-3.5 h-3.5" />
+                <span>Recortar / Ajustar 1:1 desta foto</span>
+              </button>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label
@@ -545,12 +807,10 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               >
                 Texto abaixo da foto (múltiplas linhas)
               </label>
-              {config.polaroidCaption && (
+              {activeCaption && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onChangeConfig((prev) => ({ ...prev, polaroidCaption: '' }))
-                  }
+                  onClick={() => updatePolaroidCaptionFields({ caption: '' })}
                   className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
                 >
                   Limpar texto
@@ -560,12 +820,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             <textarea
               id="polaroid-caption-input"
               rows={3}
-              value={config.polaroidCaption}
+              value={activeCaption}
               onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  polaroidCaption: e.target.value,
-                }))
+                updatePolaroidCaptionFields({ caption: e.target.value })
               }
               placeholder="Ex.: Nosso dia especial ✨❤️&#10;17/12/2026"
               className="w-full rounded-lg bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none resize-y"
@@ -579,16 +836,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </span>
             <div className="grid grid-cols-2 gap-1.5">
               {POLAROID_FONTS.map((f) => {
-                const active = config.polaroidFont === f.id;
+                const active = activeFont === f.id;
                 return (
                   <button
                     key={f.id}
                     type="button"
                     onClick={() =>
-                      onChangeConfig((prev) => ({
-                        ...prev,
-                        polaroidFont: f.id as PolaroidFontFamily,
-                      }))
+                      updatePolaroidCaptionFields({
+                        font: f.id as PolaroidFontFamily,
+                      })
                     }
                     className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
                       active
@@ -620,13 +876,10 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               </label>
               <select
                 id="polaroid-font-select"
-                value={config.polaroidFont}
+                value={activeFont}
                 onChange={(e) => {
                   const nextFont = e.target.value;
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    polaroidFont: nextFont,
-                  }));
+                  updatePolaroidCaptionFields({ font: nextFont });
                 }}
                 className="w-full rounded-lg bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none cursor-pointer"
               >
@@ -646,8 +899,8 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 </optgroup>
                 {isCustomPolaroidFont && (
                   <optgroup label="Fonte personalizada">
-                    <option value={config.polaroidFont}>
-                      {config.polaroidFont} (Google Fonts)
+                    <option value={activeFont}>
+                      {activeFont} (Google Fonts)
                     </option>
                   </optgroup>
                 )}
@@ -706,34 +959,30 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           <NumericSliderRow
             label="Tamanho da fonte"
             unit="mm"
-            value={config.polaroidFontSizeMm}
+            value={activeFontSizeMm}
             min={2.5}
             max={12.0}
             step={0.1}
             decimals={1}
-            subLabel={`${Math.round(config.polaroidFontSizeMm * PPMM)} px`}
+            subLabel={`${Math.round(activeFontSizeMm * PPMM)} px`}
             onChange={(val) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                polaroidFontSizeMm: Math.max(2, Math.min(15, val)),
-              }))
+              updatePolaroidCaptionFields({
+                fontSizeMm: Math.max(2, Math.min(15, val)),
+              })
             }
           />
 
           <NumericSliderRow
             label="Ajuste vertical da legenda (Y)"
             unit="mm"
-            value={config.polaroidCaptionOffsetYMm}
+            value={activeCaptionOffsetYMm}
             min={-15}
             max={15}
             step={0.2}
             decimals={1}
-            subLabel={`${Math.round(config.polaroidCaptionOffsetYMm * PPMM)} px`}
+            subLabel={`${Math.round(activeCaptionOffsetYMm * PPMM)} px`}
             onChange={(val) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                polaroidCaptionOffsetYMm: val,
-              }))
+              updatePolaroidCaptionFields({ captionOffsetYMm: val })
             }
           />
 
@@ -747,12 +996,10 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 <button
                   key={hex}
                   type="button"
-                  onClick={() =>
-                    onChangeConfig((prev) => ({ ...prev, polaroidTextColor: hex }))
-                  }
+                  onClick={() => updatePolaroidCaptionFields({ textColor: hex })}
                   title={hex}
                   className={`w-5 h-5 rounded border cursor-pointer ${
-                    config.polaroidTextColor.toUpperCase() === hex
+                    activeTextColor.toUpperCase() === hex
                       ? 'border-amber-400 ring-1 ring-amber-400'
                       : 'border-[#374050]'
                   }`}
@@ -762,21 +1009,42 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               <label className="flex items-center gap-1 bg-[#0B0D10] border border-[#262C37] rounded px-1.5 py-0.5 cursor-pointer">
                 <input
                   type="color"
-                  value={config.polaroidTextColor}
+                  value={activeTextColor}
                   onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      polaroidTextColor: e.target.value.toUpperCase(),
-                    }))
+                    updatePolaroidCaptionFields({
+                      textColor: e.target.value.toUpperCase(),
+                    })
                   }
                   className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
                 />
                 <span className="text-[11px] font-mono text-zinc-300">
-                  {config.polaroidTextColor.toUpperCase()}
+                  {activeTextColor.toUpperCase()}
                 </span>
               </label>
             </div>
           </div>
+
+          {isPolaroidBulk && (
+            <div className="pt-1 space-y-1.5 border-t border-[#232832]">
+              <button
+                type="button"
+                onClick={handleApplyStyleToAllClick}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-100 bg-[#1A1F28] hover:bg-[#232A36] border border-[#323B4C] rounded-lg transition-colors cursor-pointer"
+              >
+                <CopyCheck className="w-3.5 h-3.5 text-amber-400" />
+                <span>Aplicar fonte/estilo desta legenda a todas</span>
+              </button>
+              {styleAppliedMsg ? (
+                <p className="text-[11px] text-emerald-400 text-center font-medium">
+                  {styleAppliedMsg}
+                </p>
+              ) : (
+                <p className="text-[10px] text-zinc-500 text-center">
+                  Copia fonte, tamanho, cor e posição Y preservando o texto de cada foto.
+                </p>
+              )}
+            </div>
+          )}
         </AccordionSection>
       )}
 

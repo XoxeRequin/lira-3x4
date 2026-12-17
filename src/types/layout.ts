@@ -144,6 +144,27 @@ export interface LayoutConfig {
   polaroidCaptionOffsetYMm: number;
 }
 
+export interface PolaroidBulkItem {
+  id: string;
+  fileName: string;
+  sourceImg: CanvasImageSource;
+  sourceDimensions: { w: number; h: number };
+  objectUrl: string;
+  cropZoom: number;
+  cropOffset: { x: number; y: number };
+  caption: string;
+  font: PolaroidFontFamily;
+  fontSizeMm: number;
+  textColor: string;
+  captionOffsetYMm: number;
+}
+
+export interface PolaroidBulkExportProgress {
+  current: number;
+  total: number;
+  phase: 'fonts' | 'rendering' | 'zipping';
+}
+
 export const SVG_DEFAULT_CONFIG: LayoutConfig = {
   orientation: 'portrait',
   sheetBgColor: '#FFFFFF',

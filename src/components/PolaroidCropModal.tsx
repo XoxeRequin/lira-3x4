@@ -5,8 +5,13 @@ interface PolaroidCropModalProps {
   isOpen: boolean;
   sourceImg: CanvasImageSource | null;
   fileName?: string | null;
+  initialZoom?: number;
+  initialOffset?: { x: number; y: number };
   onCancel: () => void;
-  onConfirm: (croppedCanvas: HTMLCanvasElement) => void;
+  onConfirm: (
+    croppedCanvas: HTMLCanvasElement,
+    cropState: { zoom: number; offset: { x: number; y: number } }
+  ) => void;
 }
 
 const PREVIEW_SIZE = 380;
@@ -30,6 +35,8 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   isOpen,
   sourceImg,
   fileName,
+  initialZoom,
+  initialOffset,
   onCancel,
   onConfirm,
 }) => {
@@ -44,20 +51,20 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
 
   // zoom = 1.0 means "contain fit" (entire photo visible inside 1:1 square with white borders on shorter sides).
   // zoom < 1.0 zooms out even further with white borders on all 4 sides.
-  const [zoom, setZoom] = useState(1.0);
-  const [offset, setOffset] = useState({ x: 0, y: 0 }); // Normalized relative to square size (-1..1+)
+  const [zoom, setZoom] = useState(initialZoom ?? 1.0);
+  const [offset, setOffset] = useState(initialOffset ?? { x: 0, y: 0 }); // Normalized relative to square size (-1..1+)
 
   const { w: srcW, h: srcH } = getImgSize(sourceImg);
   const coverZoom =
     srcW > 0 && srcH > 0 ? Math.max(srcW, srcH) / Math.min(srcW, srcH) : 1;
 
-  // Reset framing whenever modal opens with a new image
+  // Initialize framing whenever modal opens
   useEffect(() => {
     if (isOpen) {
-      setZoom(1.0);
-      setOffset({ x: 0, y: 0 });
+      setZoom(initialZoom ?? 1.0);
+      setOffset(initialOffset ? { ...initialOffset } : { x: 0, y: 0 });
     }
-  }, [isOpen, sourceImg]);
+  }, [isOpen, sourceImg, initialZoom, initialOffset]);
 
   // Keyboard Escape / Enter support
   useEffect(() => {
@@ -169,7 +176,7 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
     if (ctx) {
       drawCrop(ctx, OUTPUT_SIZE, sourceImg, zoom, offset);
     }
-    onConfirm(out);
+    onConfirm(out, { zoom, offset: { ...offset } });
   };
 
   return (

@@ -1,13 +1,17 @@
+import JSZip from 'jszip';
 import {
   EditorMode,
   getModeGridSpec,
   getSheetDimensions,
   LayoutConfig,
+  PolaroidBulkExportProgress,
+  PolaroidBulkItem,
   PPCM,
   PPMM,
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
 } from '../types/layout';
+import { ensureGoogleFontLoaded } from './googleFonts';
 
 export interface PixelRect {
   x: number;
@@ -143,6 +147,40 @@ function drawImageContainWhite(
   const w = srcW * scale;
   const h = srcH * scale;
   ctx.drawImage(img, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
+  ctx.restore();
+}
+
+/**
+ * Draws a photo into a 1:1 Polaroid square using crop zoom & pan offset,
+ * filling any exposed edges with white (#FFFFFF) just like PolaroidCropModal.
+ */
+function drawImageWithSquareTransform(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  zoom: number,
+  offset: { x: number; y: number }
+) {
+  if (!srcW || !srcH || dw <= 0 || dh <= 0) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(dx, dy, dw, dh);
+  ctx.clip();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(dx, dy, dw, dh);
+
+  const baseScale = dw / Math.max(srcW, srcH);
+  const drawW = srcW * baseScale * zoom;
+  const drawH = srcH * baseScale * zoom;
+  const imgX = dx + (dw - drawW) / 2 + offset.x * dw;
+  const imgY = dy + (dh - drawH) / 2 + offset.y * dh;
+
+  ctx.drawImage(img, imgX, imgY, drawW, drawH);
   ctx.restore();
 }
 
@@ -291,10 +329,26 @@ export interface RenderOptions {
   config: LayoutConfig;
   photoImg: CanvasImageSource | null;
   polaroidCroppedImg?: CanvasImageSource | null;
+  polaroidCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
   calendarImg: CanvasImageSource | null;
   isExport: boolean;
   isDraggingMini?: boolean;
   isHoveringMini?: boolean;
+  renderScale?: number;
+}
+
+export function buildBulkItemLayoutConfig(
+  baseConfig: LayoutConfig,
+  item: PolaroidBulkItem
+): LayoutConfig {
+  return {
+    ...baseConfig,
+    polaroidCaption: item.caption,
+    polaroidFont: item.font,
+    polaroidFontSizeMm: item.fontSizeMm,
+    polaroidTextColor: item.textColor,
+    polaroidCaptionOffsetYMm: item.captionOffsetYMm,
+  };
 }
 
 export function renderSheetToCanvas(
@@ -306,10 +360,12 @@ export function renderSheetToCanvas(
     config,
     photoImg,
     polaroidCroppedImg,
+    polaroidCropTransform,
     calendarImg,
     isExport,
     isDraggingMini,
     isHoveringMini,
+    renderScale = 1,
   } = options;
 
   const isLandscape = config.orientation === 'landscape';
@@ -320,9 +376,11 @@ export function renderSheetToCanvas(
 
   const targetW = dims.w;
   const targetH = dims.h;
+  const outW = Math.max(1, Math.round(targetW * renderScale));
+  const outH = Math.max(1, Math.round(targetH * renderScale));
 
-  if (canvas.width !== targetW) canvas.width = targetW;
-  if (canvas.height !== targetH) canvas.height = targetH;
+  if (canvas.width !== outW) canvas.width = outW;
+  if (canvas.height !== outH) canvas.height = outH;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -332,6 +390,9 @@ export function renderSheetToCanvas(
 
   // 1. Sheet background
   ctx.save();
+  if (renderScale !== 1) {
+    ctx.scale(renderScale, renderScale);
+  }
   ctx.fillStyle = config.sheetBgColor || '#FFFFFF';
   ctx.fillRect(0, 0, targetW, targetH);
 
@@ -349,7 +410,22 @@ export function renderSheetToCanvas(
 
     if (activePolaroidImg) {
       const { w, h } = getSourceDimensions(activePolaroidImg);
-      if (isPolaroid && !polaroidCroppedImg) {
+      if (isPolaroid && polaroidCroppedImg) {
+        drawImageCover(ctx, polaroidCroppedImg, w, h, rect.x, rect.y, rect.w, rect.h);
+      } else if (isPolaroid && polaroidCropTransform) {
+        drawImageWithSquareTransform(
+          ctx,
+          activePolaroidImg,
+          w,
+          h,
+          rect.x,
+          rect.y,
+          rect.w,
+          rect.h,
+          polaroidCropTransform.zoom,
+          polaroidCropTransform.offset
+        );
+      } else if (isPolaroid) {
         drawImageContainWhite(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
       } else {
         drawImageCover(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
@@ -752,6 +828,96 @@ export function exportSheetAsJpeg(options: {
     bytes: blob.size,
     width: offscreen.width,
     height: offscreen.height,
+  };
+}
+
+export async function exportPolaroidBulkAsZip(options: {
+  items: PolaroidBulkItem[];
+  baseConfig: LayoutConfig;
+  onProgress?: (progress: PolaroidBulkExportProgress) => void;
+}): Promise<{
+  filename: string;
+  bytes: number;
+  width: number;
+  height: number;
+  count: number;
+}> {
+  const { items, baseConfig, onProgress } = options;
+  if (items.length === 0) {
+    throw new Error('Nenhuma Polaroid no lote para exportar.');
+  }
+
+  // Ensure all fonts used in the batch are loaded before sequential rendering
+  onProgress?.({ current: 0, total: items.length, phase: 'fonts' });
+  const uniqueFonts = Array.from(new Set(items.map((it) => it.font).filter(Boolean)));
+  for (const fontName of uniqueFonts) {
+    const weight = fontName === 'Caveat' ? 500 : 400;
+    await ensureGoogleFontLoaded(fontName, weight);
+  }
+
+  const zip = new JSZip();
+  const offscreen = document.createElement('canvas');
+  const digits = Math.max(2, String(items.length).length);
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    onProgress?.({ current: i + 1, total: items.length, phase: 'rendering' });
+
+    const itemConfig = buildBulkItemLayoutConfig(baseConfig, item);
+    renderSheetToCanvas(offscreen, {
+      mode: 'polaroid',
+      config: itemConfig,
+      photoImg: item.sourceImg,
+      polaroidCropTransform: {
+        zoom: item.cropZoom,
+        offset: item.cropOffset,
+      },
+      calendarImg: null,
+      isExport: true,
+    });
+
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      offscreen.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error(`Falha ao gerar JPEG ${i + 1}`))),
+        'image/jpeg',
+        1.0
+      );
+    });
+
+    const entryName = `polaroid_${String(i + 1).padStart(digits, '0')}.jpg`;
+    zip.file(entryName, jpegBlob);
+
+    // Yield briefly to keep UI responsive and allow progress updates on large batches
+    await new Promise((resolve) => setTimeout(resolve, 12));
+  }
+
+  onProgress?.({ current: items.length, total: items.length, phase: 'zipping' });
+  const zipBlob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'STORE',
+  });
+
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const zipFilename = `polaroid_lote_9x12_${now.getFullYear()}-${pad(
+    now.getMonth() + 1
+  )}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.zip`;
+
+  const blobUrl = URL.createObjectURL(zipBlob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = zipFilename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+
+  return {
+    filename: zipFilename,
+    bytes: zipBlob.size,
+    width: offscreen.width,
+    height: offscreen.height,
+    count: items.length,
   };
 }
 

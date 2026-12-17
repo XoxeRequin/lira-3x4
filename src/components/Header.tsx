@@ -1,17 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Download, FileCode2 } from 'lucide-react';
+import { Check, ChevronDown, Download, FileCode2, FolderArchive } from 'lucide-react';
 import { LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
 import {
   EDITOR_MODES,
   EditorMode,
   getSheetDimensions,
   Orientation,
+  PolaroidBulkExportProgress,
 } from '../types/layout';
 
 interface HeaderProps {
   mode: EditorMode;
   onSelectMode: (mode: EditorMode) => void;
   orientation: Orientation;
+  isPolaroidBulk?: boolean;
+  bulkCount?: number;
+  bulkExportProgress?: PolaroidBulkExportProgress | null;
   onExportJpeg: () => void;
   onDownloadOfflineHtml: () => void;
 }
@@ -20,6 +24,9 @@ export const Header: React.FC<HeaderProps> = ({
   mode,
   onSelectMode,
   orientation,
+  isPolaroidBulk = false,
+  bulkCount = 0,
+  bulkExportProgress = null,
   onExportJpeg,
   onDownloadOfflineHtml,
 }) => {
@@ -156,7 +163,11 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Zone 2: Clean unboxed spec summary */}
       <div className="hidden xl:flex items-center gap-2.5 text-xs text-zinc-400 font-mono tabular-nums whitespace-nowrap">
-        <span className="text-zinc-200 font-medium">{activeMode.shortLabel}</span>
+        <span className="text-zinc-200 font-medium">
+          {mode === 'polaroid' && isPolaroidBulk
+            ? `Polaroid Lote (${bulkCount})`
+            : activeMode.shortLabel}
+        </span>
         <span aria-hidden="true">·</span>
         <span>{dimCm}</span>
         <span aria-hidden="true">·</span>
@@ -180,10 +191,28 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onExportJpeg}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 active:bg-amber-600 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          disabled={Boolean(bulkExportProgress)}
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 active:bg-amber-600 disabled:opacity-70 disabled:cursor-wait rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
         >
-          <Download className="w-4 h-4" />
-          <span>Exportar JPEG 300 ppcm (Qualidade Máxima)</span>
+          {mode === 'polaroid' && isPolaroidBulk ? (
+            <>
+              <FolderArchive className="w-4 h-4" />
+              <span>
+                {bulkExportProgress
+                  ? bulkExportProgress.phase === 'fonts'
+                    ? 'Carregando fontes...'
+                    : bulkExportProgress.phase === 'zipping'
+                      ? `Compactando ZIP (${bulkExportProgress.total})...`
+                      : `Gerando JPEG ${bulkExportProgress.current}/${bulkExportProgress.total}...`
+                  : `Exportar Lote (.ZIP) — 300 ppcm`}
+              </span>
+            </>
+          ) : (
+            <>
+              <Download className="w-4 h-4" />
+              <span>Exportar JPEG 300 ppcm (Qualidade Máxima)</span>
+            </>
+          )}
         </button>
       </div>
     </header>

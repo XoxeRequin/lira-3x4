@@ -10,12 +10,15 @@ import {
   getDefaultConfigForMode,
   getModeGridSpec,
   LayoutConfig,
+  PolaroidBulkExportProgress,
+  PolaroidBulkItem,
   STORAGE_KEYS,
   SVG_DEFAULT_CONFIG,
 } from './types/layout';
 import {
   createDefaultCalendar2027Canvas,
   createSamplePortraitCanvas,
+  exportPolaroidBulkAsZip,
   exportSheetAsJpeg,
 } from './utils/canvasRenderer';
 import { buildStandaloneOfflineHtml } from './utils/offlineHtmlGenerator';
@@ -116,10 +119,32 @@ export default function App() {
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoDimensions, setPhotoDimensions] = useState<{ w: number; h: number } | null>(null);
 
-  // Polaroid 1:1 cropped canvas state (preserves raw photoImg for re-cropping)
+  // Polaroid 1:1 cropped canvas state (preserves raw photoImg for re-cropping in single mode)
   const [polaroidCroppedCanvas, setPolaroidCroppedCanvas] = useState<HTMLCanvasElement | null>(null);
   const [polaroidCroppedPreviewUrl, setPolaroidCroppedPreviewUrl] = useState<string | null>(null);
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
+
+  // Polaroid Bulk mode state (activated automatically when >1 photos are uploaded in Polaroid mode)
+  const [polaroidBulkItems, setPolaroidBulkItems] = useState<PolaroidBulkItem[]>([]);
+  const [selectedBulkId, setSelectedBulkId] = useState<string | null>(null);
+  const [cropTargetBulkId, setCropTargetBulkId] = useState<string | null>(null);
+  const [bulkExportProgress, setBulkExportProgress] =
+    useState<PolaroidBulkExportProgress | null>(null);
+
+  const bulkItemsRef = useRef<PolaroidBulkItem[]>([]);
+  bulkItemsRef.current = polaroidBulkItems;
+
+  useEffect(() => {
+    return () => {
+      bulkItemsRef.current.forEach((it) => {
+        try {
+          URL.revokeObjectURL(it.objectUrl);
+        } catch {
+          // Ignore
+        }
+      });
+    };
+  }, []);
 
   // Pocket calendar: starts with synchronous fallback canvas while 2027.png / cached image loads
   const [calendarImg, setCalendarImg] = useState<CanvasImageSource>(() =>
@@ -234,6 +259,7 @@ export default function App() {
         setPolaroidCroppedPreviewUrl(null);
 
         if (mode === 'polaroid') {
+          setCropTargetBulkId(null);
           setIsCropModalOpen(true);
         } else {
           showToast(
@@ -248,6 +274,169 @@ export default function App() {
     },
     [mode, showToast]
   );
+
+  const createBulkItemFromFile = useCallback(
+    async (file: File, baseConfig: LayoutConfig): Promise<PolaroidBulkItem> => {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = await loadImageFromUrl(objectUrl);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const coverZoom =
+          w > 0 && h > 0 ? Number((Math.max(w, h) / Math.min(w, h)).toFixed(4)) : 1;
+        return {
+          id: `pol_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+          fileName: file.name,
+          sourceImg: img,
+          sourceDimensions: { w, h },
+          objectUrl,
+          cropZoom: coverZoom,
+          cropOffset: { x: 0, y: 0 },
+          caption: '',
+          font: baseConfig.polaroidFont,
+          fontSizeMm: baseConfig.polaroidFontSizeMm,
+          textColor: baseConfig.polaroidTextColor,
+          captionOffsetYMm: baseConfig.polaroidCaptionOffsetYMm,
+        };
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        throw err;
+      }
+    },
+    []
+  );
+
+  const handleSelectPhotoFiles = useCallback(
+    async (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+
+      // Single photo when NOT in bulk mode -> preserve single Polaroid crop flow
+      if (polaroidBulkItems.length === 0 && imageFiles.length === 1) {
+        await handleSelectPhotoFile(imageFiles[0]);
+        return;
+      }
+
+      const basePolaroidConfig = configsByMode.polaroid;
+      const settled = await Promise.allSettled(
+        imageFiles.map((file) => createBulkItemFromFile(file, basePolaroidConfig))
+      );
+      const created: PolaroidBulkItem[] = [];
+      for (const res of settled) {
+        if (res.status === 'fulfilled') created.push(res.value);
+      }
+
+      if (created.length === 0) {
+        showToast('Não foi possível ler as imagens selecionadas.');
+        return;
+      }
+
+      if (polaroidBulkItems.length > 0) {
+        setPolaroidBulkItems((prev) => [...prev, ...created]);
+        showToast(
+          `${created.length} ${created.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} ao lote Polaroid.`
+        );
+      } else {
+        setPhotoImg(null);
+        setPhotoName(null);
+        setPhotoPreviewUrl(null);
+        setPhotoDimensions(null);
+        setPolaroidCroppedCanvas(null);
+        setPolaroidCroppedPreviewUrl(null);
+        setIsCropModalOpen(false);
+        setCropTargetBulkId(null);
+        setPolaroidBulkItems(created);
+        setSelectedBulkId(created[0].id);
+        showToast(
+          `Modo Lote Polaroid ativado com ${created.length} fotos (corte 1:1 centralizado).`
+        );
+      }
+    },
+    [
+      configsByMode.polaroid,
+      createBulkItemFromFile,
+      handleSelectPhotoFile,
+      polaroidBulkItems.length,
+      showToast,
+    ]
+  );
+
+  const handleRemoveBulkItem = useCallback(
+    (id: string) => {
+      setPolaroidBulkItems((prev) => {
+        const idx = prev.findIndex((it) => it.id === id);
+        if (idx === -1) return prev;
+        try {
+          URL.revokeObjectURL(prev[idx].objectUrl);
+        } catch {
+          // Ignore
+        }
+        const next = prev.filter((it) => it.id !== id);
+        setSelectedBulkId((curSelected) => {
+          if (curSelected !== id) return curSelected;
+          if (next.length === 0) return null;
+          return next[Math.min(idx, next.length - 1)].id;
+        });
+        return next;
+      });
+      if (cropTargetBulkId === id) {
+        setIsCropModalOpen(false);
+        setCropTargetBulkId(null);
+      }
+    },
+    [cropTargetBulkId]
+  );
+
+  const handleClearBulkItems = useCallback(() => {
+    setPolaroidBulkItems((prev) => {
+      prev.forEach((it) => {
+        try {
+          URL.revokeObjectURL(it.objectUrl);
+        } catch {
+          // Ignore
+        }
+      });
+      return [];
+    });
+    setSelectedBulkId(null);
+    setCropTargetBulkId(null);
+    setIsCropModalOpen(false);
+    showToast('Lote Polaroid limpo.');
+  }, [showToast]);
+
+  const handleUpdateSelectedBulkItem = useCallback(
+    (patch: Partial<PolaroidBulkItem>) => {
+      if (!selectedBulkId) return;
+      setPolaroidBulkItems((prev) =>
+        prev.map((item) =>
+          item.id === selectedBulkId ? { ...item, ...patch } : item
+        )
+      );
+    },
+    [selectedBulkId]
+  );
+
+  const handleApplyStyleToAllBulk = useCallback(() => {
+    if (!selectedBulkId) return;
+    setPolaroidBulkItems((prev) => {
+      const source = prev.find((it) => it.id === selectedBulkId);
+      if (!source) return prev;
+      return prev.map((it) => ({
+        ...it,
+        font: source.font,
+        fontSizeMm: source.fontSizeMm,
+        textColor: source.textColor,
+        captionOffsetYMm: source.captionOffsetYMm,
+      }));
+    });
+    showToast(`Estilo da legenda aplicado a todas as ${polaroidBulkItems.length} fotos.`);
+  }, [polaroidBulkItems.length, selectedBulkId, showToast]);
+
+  const handleOpenBulkItemCrop = useCallback((id: string) => {
+    setSelectedBulkId(id);
+    setCropTargetBulkId(id);
+    setIsCropModalOpen(true);
+  }, []);
 
   const handleLoadSamplePhoto = useCallback(() => {
     const sample = createSamplePortraitCanvas(mode);
@@ -278,13 +467,34 @@ export default function App() {
   }, []);
 
   const handleConfirmPolaroidCrop = useCallback(
-    (cropped: HTMLCanvasElement) => {
+    (
+      cropped: HTMLCanvasElement,
+      cropState: { zoom: number; offset: { x: number; y: number } }
+    ) => {
+      if (cropTargetBulkId) {
+        setPolaroidBulkItems((prev) =>
+          prev.map((item) =>
+            item.id === cropTargetBulkId
+              ? {
+                  ...item,
+                  cropZoom: cropState.zoom,
+                  cropOffset: cropState.offset,
+                }
+              : item
+          )
+        );
+        setIsCropModalOpen(false);
+        setCropTargetBulkId(null);
+        showToast('Recorte 1:1 atualizado para a Polaroid selecionada.');
+        return;
+      }
+
       setPolaroidCroppedCanvas(cropped);
       setPolaroidCroppedPreviewUrl(cropped.toDataURL('image/png'));
       setIsCropModalOpen(false);
       showToast('Recorte 1:1 aplicado à Polaroid 9×12.');
     },
-    [showToast]
+    [cropTargetBulkId, showToast]
   );
 
   const handleSelectCalendarFile = useCallback(
@@ -413,7 +623,27 @@ export default function App() {
     showToast(`Coordenadas originais do SVG (${spec.labelShort}) restauradas.`);
   }, [defaultCalendarImg, isCustomCalendar, mode, showToast]);
 
-  const handleExportJpeg = useCallback(() => {
+  const isPolaroidBulk = mode === 'polaroid' && polaroidBulkItems.length > 0;
+
+  const handleExportJpeg = useCallback(async () => {
+    if (isPolaroidBulk) {
+      if (bulkExportProgress) return;
+      try {
+        const result = await exportPolaroidBulkAsZip({
+          items: polaroidBulkItems,
+          baseConfig: config,
+          onProgress: setBulkExportProgress,
+        });
+        setLastExport(result);
+        showToast(`Lote ZIP exportado: ${result.filename} (${result.count} fotos).`);
+      } catch {
+        showToast('Erro ao gerar o arquivo .ZIP do lote Polaroid.');
+      } finally {
+        setBulkExportProgress(null);
+      }
+      return;
+    }
+
     const result = exportSheetAsJpeg({
       mode,
       config,
@@ -423,7 +653,17 @@ export default function App() {
     });
     setLastExport(result);
     showToast(`Exportado: ${result.filename}`);
-  }, [mode, config, photoImg, polaroidCroppedCanvas, calendarImg, showToast]);
+  }, [
+    isPolaroidBulk,
+    bulkExportProgress,
+    polaroidBulkItems,
+    mode,
+    config,
+    photoImg,
+    polaroidCroppedCanvas,
+    calendarImg,
+    showToast,
+  ]);
 
   const handleDownloadOfflineHtml = useCallback(() => {
     const defaultCalUri = defaultCalendarImg
@@ -453,12 +693,16 @@ export default function App() {
       if (isCropModalOpen) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
-        handleExportJpeg();
+        void handleExportJpeg();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleExportJpeg, isCropModalOpen]);
+
+  const cropTargetBulkItem = cropTargetBulkId
+    ? polaroidBulkItems.find((it) => it.id === cropTargetBulkId) ?? null
+    : null;
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0B0D10] text-zinc-100">
@@ -466,7 +710,10 @@ export default function App() {
         mode={mode}
         onSelectMode={handleSelectMode}
         orientation={config.orientation}
-        onExportJpeg={handleExportJpeg}
+        isPolaroidBulk={isPolaroidBulk}
+        bulkCount={polaroidBulkItems.length}
+        bulkExportProgress={bulkExportProgress}
+        onExportJpeg={() => void handleExportJpeg()}
         onDownloadOfflineHtml={handleDownloadOfflineHtml}
       />
 
@@ -479,12 +726,24 @@ export default function App() {
           photoPreviewUrl={photoPreviewUrl}
           polaroidCroppedPreviewUrl={polaroidCroppedPreviewUrl}
           photoDimensions={photoDimensions}
+          polaroidBulkItems={polaroidBulkItems}
+          selectedBulkId={selectedBulkId}
           onSelectPhotoFile={handleSelectPhotoFile}
+          onSelectPhotoFiles={handleSelectPhotoFiles}
           onLoadSamplePhoto={handleLoadSamplePhoto}
           onClearPhoto={handleClearPhoto}
           onOpenPolaroidCrop={() => {
-            if (photoImg) setIsCropModalOpen(true);
+            if (photoImg) {
+              setCropTargetBulkId(null);
+              setIsCropModalOpen(true);
+            }
           }}
+          onSelectBulkItem={setSelectedBulkId}
+          onRemoveBulkItem={handleRemoveBulkItem}
+          onClearBulkItems={handleClearBulkItems}
+          onUpdateSelectedBulkItem={handleUpdateSelectedBulkItem}
+          onApplyStyleToAllBulk={handleApplyStyleToAllBulk}
+          onOpenBulkItemCrop={handleOpenBulkItemCrop}
           calendarName={calendarName}
           isCustomCalendar={isCustomCalendar}
           onSelectCalendarFile={handleSelectCalendarFile}
@@ -500,20 +759,35 @@ export default function App() {
           photoImg={photoImg}
           polaroidCroppedImg={polaroidCroppedCanvas}
           calendarImg={calendarImg}
+          polaroidBulkItems={polaroidBulkItems}
+          selectedBulkId={selectedBulkId}
+          onSelectBulkItem={setSelectedBulkId}
+          onRemoveBulkItem={handleRemoveBulkItem}
+          onOpenBulkItemCrop={handleOpenBulkItemCrop}
+          bulkExportProgress={bulkExportProgress}
           onSelectPhotoFile={handleSelectPhotoFile}
+          onSelectPhotoFiles={handleSelectPhotoFiles}
           onOpenPolaroidCrop={() => {
-            if (photoImg) setIsCropModalOpen(true);
+            if (photoImg) {
+              setCropTargetBulkId(null);
+              setIsCropModalOpen(true);
+            }
           }}
-          onExportJpeg={handleExportJpeg}
+          onExportJpeg={() => void handleExportJpeg()}
           lastExport={lastExport}
         />
       </div>
 
       <PolaroidCropModal
         isOpen={isCropModalOpen}
-        sourceImg={photoImg}
-        fileName={photoName}
-        onCancel={() => setIsCropModalOpen(false)}
+        sourceImg={cropTargetBulkItem ? cropTargetBulkItem.sourceImg : photoImg}
+        fileName={cropTargetBulkItem ? cropTargetBulkItem.fileName : photoName}
+        initialZoom={cropTargetBulkItem ? cropTargetBulkItem.cropZoom : undefined}
+        initialOffset={cropTargetBulkItem ? cropTargetBulkItem.cropOffset : undefined}
+        onCancel={() => {
+          setIsCropModalOpen(false);
+          setCropTargetBulkId(null);
+        }}
         onConfirm={handleConfirmPolaroidCrop}
       />
 
