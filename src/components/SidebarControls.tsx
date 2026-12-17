@@ -1,33 +1,45 @@
 import React, { useRef, useState } from 'react';
 import {
-  ChevronDown,
-  Upload,
-  Trash2,
-  RotateCcw,
-  Save,
   Calendar,
+  ChevronDown,
+  Crop,
   Grid3X3,
   Layers,
+  RotateCcw,
+  Save,
   Sliders,
+  Trash2,
+  Type,
+  Upload,
   UserSquare2,
 } from 'lucide-react';
 import {
   CutLinesMode,
+  EditorMode,
+  getModeGridSpec,
+  getSheetDimensions,
   LayoutConfig,
   Orientation,
+  POLAROID_FONTS,
+  PolaroidFontFamily,
   PPCM,
   PPMM,
+  SHEET_POLAROID_H,
+  SHEET_POLAROID_W,
 } from '../types/layout';
 
 interface SidebarControlsProps {
+  mode: EditorMode;
   config: LayoutConfig;
   onChangeConfig: (updater: (prev: LayoutConfig) => LayoutConfig) => void;
   photoName: string | null;
   photoPreviewUrl: string | null;
+  polaroidCroppedPreviewUrl: string | null;
   photoDimensions: { w: number; h: number } | null;
   onSelectPhotoFile: (file: File) => void;
   onLoadSamplePhoto: () => void;
   onClearPhoto: () => void;
+  onOpenPolaroidCrop: () => void;
   calendarName: string | null;
   isCustomCalendar: boolean;
   onSelectCalendarFile: (file: File) => void;
@@ -137,14 +149,17 @@ const NumericSliderRow: React.FC<NumericSliderRowProps> = ({
 };
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
+  mode,
   config,
   onChangeConfig,
   photoName,
   photoPreviewUrl,
+  polaroidCroppedPreviewUrl,
   photoDimensions,
   onSelectPhotoFile,
   onLoadSamplePhoto,
   onClearPhoto,
+  onOpenPolaroidCrop,
   calendarName,
   isCustomCalendar,
   onSelectCalendarFile,
@@ -152,8 +167,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onSavePreset,
   onRestoreSvgDefaults,
 }) => {
+  const isCalMode = mode === '3x4_cal';
+  const isPolaroid = mode === 'polaroid';
+  const spec = getModeGridSpec(mode);
+  const dims = getSheetDimensions(mode, config.orientation);
+  const totalPhotos = spec.cols * spec.rows;
+
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     files: true,
+    caption: true,
     grid: true,
     calendar: false,
     mini: true,
@@ -186,6 +208,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const miniWpx = Math.max(30, Math.round(config.miniWCm * PPCM));
   const miniHpx = Math.round(miniWpx * (4 / 3));
   const miniHCm = miniHpx / PPCM;
+
+  const polaroidSizePx = Math.max(
+    300,
+    Math.min(SHEET_POLAROID_W, Math.round(config.polaroidPhotoSizeCm * PPCM))
+  );
+  const polaroidXPx = Math.round((SHEET_POLAROID_W - polaroidSizePx) / 2);
+  const polaroidYPx = Math.round((SHEET_POLAROID_H - polaroidSizePx) / 2);
+  const polaroidBottomPx = Math.max(0, SHEET_POLAROID_H - (polaroidYPx + polaroidSizePx));
+
+  const activeThumbUrl = isPolaroid
+    ? polaroidCroppedPreviewUrl || photoPreviewUrl
+    : photoPreviewUrl;
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[410px] shrink-0 bg-[#13161C] border-b lg:border-b-0 lg:border-r border-[#232832] overflow-y-auto">
@@ -220,11 +254,14 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         isOpen={openSections.files}
         onToggle={() => toggle('files')}
       >
-        {/* Client 3x4 photo dropzone */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-200">
-              Foto 3×4 do Cliente (já cortada)
+              {isCalMode
+                ? 'Foto 3×4 do Cliente (já cortada)'
+                : isPolaroid
+                  ? 'Foto Polaroid (Recorte 1:1)'
+                  : `Foto ${spec.labelShort} do Cliente`}
             </span>
             {!photoPreviewUrl && (
               <button
@@ -259,13 +296,17 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 : 'border-[#2E3543] bg-[#0E1116] hover:border-zinc-500'
             }`}
           >
-            {photoPreviewUrl ? (
+            {activeThumbUrl ? (
               <div className="flex items-center gap-3">
                 <img
-                  src={photoPreviewUrl}
-                  alt="Miniatura 3x4"
+                  src={activeThumbUrl}
+                  alt={isPolaroid ? 'Miniatura Polaroid' : 'Miniatura da foto'}
                   referrerPolicy="no-referrer"
-                  className="w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0"
+                  className={
+                    isPolaroid
+                      ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
+                      : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
+                  }
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-zinc-100 truncate">
@@ -276,7 +317,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                       {photoDimensions.w} × {photoDimensions.h} px
                     </p>
                   )}
-                  <div className="flex items-center gap-3 mt-2">
+                  <div className="flex flex-wrap items-center gap-3 mt-2">
                     <span className="text-[11px] font-medium text-amber-400 hover:underline">
                       Substituir
                     </span>
@@ -300,83 +341,112 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-zinc-200">
-                    Arraste a foto 3×4 ou clique aqui
+                    {isPolaroid
+                      ? 'Arraste a foto ou clique para recortar 1:1'
+                      : `Arraste a foto ${spec.labelShort} ou clique aqui`}
                   </p>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
-                    Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)
+                    {isCalMode
+                      ? 'Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)'
+                      : isPolaroid
+                        ? 'Abre o recorte quadrado com zoom out e bordas brancas'
+                        : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
                   </p>
                 </div>
               </div>
             )}
           </div>
+
+          {isPolaroid && photoPreviewUrl && (
+            <button
+              type="button"
+              onClick={onOpenPolaroidCrop}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/35 rounded-lg transition-colors cursor-pointer"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>
+                {polaroidCroppedPreviewUrl
+                  ? 'Reajustar Recorte 1:1 (Zoom / Borda Branca)'
+                  : 'Ajustar Recorte 1:1'}
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* Pocket Calendar (2027.png embedded default + localStorage cache) */}
-        <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-200">
-              Calendário de Bolso
-            </span>
-            <span className="text-[11px] font-mono text-zinc-400">
-              {isCustomCalendar ? 'Cache localStorage' : 'Padrão 2027.png ativo'}
-            </span>
-          </div>
-
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setCalDragOver(true);
-            }}
-            onDragLeave={() => setCalDragOver(false)}
-            onDrop={(e) => handleFileDrop(e, onSelectCalendarFile, setCalDragOver)}
-            className={`rounded-lg border p-2.5 flex items-center justify-between gap-2 transition-colors ${
-              calDragOver
-                ? 'border-amber-400 bg-amber-500/10'
-                : 'border-[#262C37] bg-[#0E1116]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-200 truncate">
-                  {isCustomCalendar
-                    ? calendarName || 'Calendário personalizado'
-                    : '2027.png (Padrão Embutido)'}
-                </p>
-                <p className="text-[11px] text-zinc-500 truncate">
-                  {isCustomCalendar
-                    ? 'Salvo automaticamente no navegador'
-                    : 'Envie outra imagem para substituir'}
-                </p>
-              </div>
+        {/* Pocket Calendar — only in 3x4_cal */}
+        {isCalMode && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-200">
+                Calendário de Bolso
+              </span>
+              <span className="text-[11px] font-mono text-zinc-400">
+                {isCustomCalendar ? 'Cache localStorage' : 'Padrão 2027.png ativo'}
+              </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => calInputRef.current?.click()}
-                className="px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#1A1E26] hover:bg-[#232934] border border-[#2A303D] rounded transition-colors cursor-pointer"
-              >
-                Trocar
-              </button>
-              {isCustomCalendar && (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setCalDragOver(true);
+              }}
+              onDragLeave={() => setCalDragOver(false)}
+              onDrop={(e) => handleFileDrop(e, onSelectCalendarFile, setCalDragOver)}
+              className={`rounded-lg border p-2.5 flex items-center justify-between gap-2 transition-colors ${
+                calDragOver
+                  ? 'border-amber-400 bg-amber-500/10'
+                  : 'border-[#262C37] bg-[#0E1116]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-zinc-200 truncate">
+                    {isCustomCalendar
+                      ? calendarName || 'Calendário personalizado'
+                      : '2027.png (Padrão Embutido)'}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 truncate">
+                    {isCustomCalendar
+                      ? 'Salvo automaticamente no navegador'
+                      : 'Envie outra imagem para substituir'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={onClearCalendar}
-                  title="Limpar cache e restaurar o 2027.png padrão"
-                  className="p-1.5 text-zinc-400 hover:text-rose-400 bg-[#1A1E26] hover:bg-[#232934] border border-[#2A303D] rounded transition-colors cursor-pointer"
+                  onClick={() => calInputRef.current?.click()}
+                  className="px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#1A1E26] hover:bg-[#232934] border border-[#2A303D] rounded transition-colors cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  Trocar
                 </button>
-              )}
+                {isCustomCalendar && (
+                  <button
+                    type="button"
+                    onClick={onClearCalendar}
+                    title="Limpar cache e restaurar o 2027.png padrão"
+                    className="p-1.5 text-zinc-400 hover:text-rose-400 bg-[#1A1E26] hover:bg-[#232934] border border-[#2A303D] rounded transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* SVG Guide Overlay Opacity */}
         <div className="pt-1 space-y-2">
           <NumericSliderRow
-            label="Guia modelo 3x4.svg (somente preview)"
+            label={
+              isCalMode
+                ? 'Guia modelo 3x4.svg (somente preview)'
+                : isPolaroid
+                  ? 'Guia SVG Polaroid 9×12 (somente preview)'
+                  : `Guia SVG ${spec.labelShort} (somente preview)`
+            }
             unit="%"
             value={config.guideOpacity}
             min={0}
@@ -421,69 +491,294 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         </div>
       </AccordionSection>
 
-      {/* 2. Grade das 6 Fotos 3x4 */}
+      {/* 2. Polaroid Caption Section — only in 'polaroid' */}
+      {isPolaroid && (
+        <AccordionSection
+          title="Legenda Polaroid (Texto + Emojis)"
+          icon={<Type className="w-4 h-4" />}
+          isOpen={openSections.caption}
+          onToggle={() => toggle('caption')}
+        >
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="polaroid-caption-input"
+                className="text-xs font-medium text-zinc-300"
+              >
+                Texto abaixo da foto (múltiplas linhas)
+              </label>
+              {config.polaroidCaption && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({ ...prev, polaroidCaption: '' }))
+                  }
+                  className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                >
+                  Limpar texto
+                </button>
+              )}
+            </div>
+            <textarea
+              id="polaroid-caption-input"
+              rows={3}
+              value={config.polaroidCaption}
+              onChange={(e) =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  polaroidCaption: e.target.value,
+                }))
+              }
+              placeholder="Ex.: Nosso dia especial ✨❤️&#10;17/12/2026"
+              className="w-full rounded-lg bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none resize-y"
+            />
+          </div>
+
+          {/* Font family selector */}
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-zinc-300 block">
+              Fonte manuscrita
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {POLAROID_FONTS.map((f) => {
+                const active = config.polaroidFont === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        polaroidFont: f.id as PolaroidFontFamily,
+                      }))
+                    }
+                    className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                        : 'bg-[#0E1116] border-[#262C37] text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    <div
+                      className="text-base leading-tight truncate"
+                      style={{ fontFamily: `"${f.id}", sans-serif` }}
+                    >
+                      {f.label}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5 truncate">
+                      {f.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <NumericSliderRow
+            label="Tamanho da fonte"
+            unit="mm"
+            value={config.polaroidFontSizeMm}
+            min={2.5}
+            max={12.0}
+            step={0.1}
+            decimals={1}
+            subLabel={`${Math.round(config.polaroidFontSizeMm * PPMM)} px`}
+            onChange={(val) =>
+              onChangeConfig((prev) => ({
+                ...prev,
+                polaroidFontSizeMm: Math.max(2, Math.min(15, val)),
+              }))
+            }
+          />
+
+          <NumericSliderRow
+            label="Ajuste vertical da legenda (Y)"
+            unit="mm"
+            value={config.polaroidCaptionOffsetYMm}
+            min={-15}
+            max={15}
+            step={0.2}
+            decimals={1}
+            subLabel={`${Math.round(config.polaroidCaptionOffsetYMm * PPMM)} px`}
+            onChange={(val) =>
+              onChangeConfig((prev) => ({
+                ...prev,
+                polaroidCaptionOffsetYMm: val,
+              }))
+            }
+          />
+
+          {/* Text Color */}
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-zinc-300">
+              Cor da legenda
+            </span>
+            <div className="flex items-center gap-1.5">
+              {['#18181B', '#475569', '#92400E', '#BE123C', '#1D4ED8'].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({ ...prev, polaroidTextColor: hex }))
+                  }
+                  title={hex}
+                  className={`w-5 h-5 rounded border cursor-pointer ${
+                    config.polaroidTextColor.toUpperCase() === hex
+                      ? 'border-amber-400 ring-1 ring-amber-400'
+                      : 'border-[#374050]'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+              <label className="flex items-center gap-1 bg-[#0B0D10] border border-[#262C37] rounded px-1.5 py-0.5 cursor-pointer">
+                <input
+                  type="color"
+                  value={config.polaroidTextColor}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      polaroidTextColor: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+                <span className="text-[11px] font-mono text-zinc-300">
+                  {config.polaroidTextColor.toUpperCase()}
+                </span>
+              </label>
+            </div>
+          </div>
+        </AccordionSection>
+      )}
+
+      {/* 3. Grade das Fotos / Enquadramento Polaroid 9x12 */}
       <AccordionSection
-        title="Grade das 6 Fotos 3×4"
+        title={
+          isCalMode
+            ? 'Grade das 6 Fotos 3×4'
+            : isPolaroid
+              ? 'Enquadramento 9×12 (EZ Controller)'
+              : `Grade das 4 Fotos ${spec.labelShort}`
+        }
         icon={<Grid3X3 className="w-4 h-4" />}
         isOpen={openSections.grid}
         onToggle={() => toggle('grid')}
       >
-        <NumericSliderRow
-          label="Espaçamento horizontal"
-          unit="mm"
-          value={config.gridGapHMm}
-          min={0}
-          max={6}
-          step={0.1}
-          decimals={2}
-          subLabel={`${Math.round(config.gridGapHMm * PPMM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, gridGapHMm: Math.max(0, val) }))
-          }
-        />
-        <NumericSliderRow
-          label="Espaçamento vertical"
-          unit="mm"
-          value={config.gridGapVMm}
-          min={0}
-          max={6}
-          step={0.1}
-          decimals={2}
-          subLabel={`${Math.round(config.gridGapVMm * PPMM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, gridGapVMm: Math.max(0, val) }))
-          }
-        />
-        <NumericSliderRow
-          label="Deslocamento X da grade"
-          unit="mm"
-          value={config.gridOffsetXMm}
-          min={-8}
-          max={8}
-          step={0.1}
-          decimals={2}
-          subLabel={`x=${87 + Math.round(config.gridOffsetXMm * PPMM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, gridOffsetXMm: val }))
-          }
-        />
-        <NumericSliderRow
-          label="Deslocamento Y da grade"
-          unit="mm"
-          value={config.gridOffsetYMm}
-          min={-8}
-          max={8}
-          step={0.1}
-          decimals={2}
-          subLabel={`y=${91 + Math.round(config.gridOffsetYMm * PPMM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, gridOffsetYMm: val }))
-          }
-        />
+        {isPolaroid ? (
+          <>
+            <NumericSliderRow
+              label="Tamanho da foto quadrada (1:1)"
+              unit="cm"
+              value={config.polaroidPhotoSizeCm}
+              min={5.0}
+              max={8.8}
+              step={0.05}
+              decimals={2}
+              subLabel={`${polaroidSizePx}×${polaroidSizePx} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  polaroidPhotoSizeCm: Math.max(3, Math.min(8.9, val)),
+                }))
+              }
+            />
+            <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 space-y-1">
+              <div className="flex items-center justify-between">
+                <span>Centralização horizontal</span>
+                <span className="text-zinc-200">
+                  x={polaroidXPx} px ({(polaroidXPx / PPCM).toFixed(2)} cm)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Centralização vertical</span>
+                <span className="text-zinc-200">
+                  y={polaroidYPx} px ({(polaroidYPx / PPCM).toFixed(2)} cm)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Faixa inferior para legenda</span>
+                <span className="text-zinc-200">
+                  {(polaroidBottomPx / PPCM).toFixed(2)} cm ({polaroidBottomPx} px)
+                </span>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {!isCalMode && (
+              <NumericSliderRow
+                label="Margem do topo / deslocamento Y"
+                unit="mm"
+                value={config.gridOffsetYMm}
+                min={-3}
+                max={mode === '5x5' ? 45 : 10}
+                step={0.1}
+                decimals={2}
+                subLabel={`y=${spec.baseY + Math.round(config.gridOffsetYMm * PPMM)} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, gridOffsetYMm: val }))
+                }
+              />
+            )}
+            <NumericSliderRow
+              label="Espaçamento horizontal"
+              unit="mm"
+              value={config.gridGapHMm}
+              min={0}
+              max={6}
+              step={0.1}
+              decimals={2}
+              subLabel={`${Math.round(config.gridGapHMm * PPMM)} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridGapHMm: Math.max(0, val) }))
+              }
+            />
+            <NumericSliderRow
+              label="Espaçamento vertical"
+              unit="mm"
+              value={config.gridGapVMm}
+              min={0}
+              max={6}
+              step={0.1}
+              decimals={2}
+              subLabel={`${Math.round(config.gridGapVMm * PPMM)} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridGapVMm: Math.max(0, val) }))
+              }
+            />
+            <NumericSliderRow
+              label="Deslocamento X da grade"
+              unit="mm"
+              value={config.gridOffsetXMm}
+              min={-8}
+              max={8}
+              step={0.1}
+              decimals={2}
+              subLabel={`x=${spec.baseX + Math.round(config.gridOffsetXMm * PPMM)} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridOffsetXMm: val }))
+              }
+            />
+            {isCalMode && (
+              <NumericSliderRow
+                label="Deslocamento Y da grade"
+                unit="mm"
+                value={config.gridOffsetYMm}
+                min={-8}
+                max={8}
+                step={0.1}
+                decimals={2}
+                subLabel={`y=${spec.baseY + Math.round(config.gridOffsetYMm * PPMM)} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, gridOffsetYMm: val }))
+                }
+              />
+            )}
+          </>
+        )}
 
         <div className="space-y-1.5 pt-1">
           <span className="text-xs font-medium text-zinc-300 block">
-            Linhas de corte finas
+            {isPolaroid ? 'Linhas de guia / corte do quadro' : 'Linhas de corte finas'}
           </span>
           <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
             {(
@@ -492,15 +787,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 ['preview', 'Só Preview'],
                 ['both', 'Com Exportação'],
               ] as [CutLinesMode, string][]
-            ).map(([mode, label]) => (
+            ).map(([cutMode, label]) => (
               <button
-                key={mode}
+                key={cutMode}
                 type="button"
                 onClick={() =>
-                  onChangeConfig((prev) => ({ ...prev, cutLinesMode: mode }))
+                  onChangeConfig((prev) => ({ ...prev, cutLinesMode: cutMode }))
                 }
                 className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  config.cutLinesMode === mode
+                  config.cutLinesMode === cutMode
                     ? 'bg-amber-500 text-zinc-950 font-semibold'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -512,185 +807,189 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         </div>
       </AccordionSection>
 
-      {/* 3. Calendário de Bolso */}
-      <AccordionSection
-        title="Calendário de Bolso"
-        icon={<Calendar className="w-4 h-4" />}
-        isOpen={openSections.calendar}
-        onToggle={() => toggle('calendar')}
-      >
-        <label className="flex items-center justify-between gap-2 text-xs text-zinc-200 cursor-pointer">
-          <span>Manter proporção da arte</span>
-          <input
-            type="checkbox"
-            checked={config.calKeepAspect}
-            onChange={(e) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                calKeepAspect: e.target.checked,
-              }))
-            }
-            className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-          />
-        </label>
-
-        <NumericSliderRow
-          label="Largura do calendário"
-          unit="cm"
-          value={config.calWCm}
-          min={5}
-          max={10}
-          step={0.02}
-          decimals={2}
-          subLabel={`${Math.round(config.calWCm * PPCM)} px`}
-          onChange={(newW) =>
-            onChangeConfig((prev) => {
-              const safeW = Math.max(2, newW);
-              const nextH = prev.calKeepAspect
-                ? safeW / prev.calNaturalAspect
-                : prev.calHCm;
-              return { ...prev, calWCm: safeW, calHCm: nextH };
-            })
-          }
-        />
-        <NumericSliderRow
-          label="Altura do calendário"
-          unit="cm"
-          value={config.calHCm}
-          min={3}
-          max={8}
-          step={0.02}
-          decimals={2}
-          subLabel={`${Math.round(config.calHCm * PPCM)} px`}
-          onChange={(newH) =>
-            onChangeConfig((prev) => {
-              const safeH = Math.max(2, newH);
-              const nextW = prev.calKeepAspect
-                ? safeH * prev.calNaturalAspect
-                : prev.calWCm;
-              return { ...prev, calHCm: safeH, calWCm: nextW };
-            })
-          }
-        />
-        <NumericSliderRow
-          label="Posição X"
-          unit="cm"
-          value={config.calXCm}
-          min={0}
-          max={3}
-          step={0.01}
-          decimals={2}
-          subLabel={`${Math.round(config.calXCm * PPCM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, calXCm: val }))
-          }
-        />
-        <NumericSliderRow
-          label="Posição Y"
-          unit="cm"
-          value={config.calYCm}
-          min={6}
-          max={11}
-          step={0.01}
-          decimals={2}
-          subLabel={`${Math.round(config.calYCm * PPCM)} px`}
-          onChange={(val) =>
-            onChangeConfig((prev) => ({ ...prev, calYCm: val }))
-          }
-        />
-      </AccordionSection>
-
-      {/* 4. Mini-Foto (Canto Direito do Calendário) */}
-      <AccordionSection
-        title="Mini-Foto (Canto Direito)"
-        icon={<UserSquare2 className="w-4 h-4" />}
-        isOpen={openSections.mini}
-        onToggle={() => toggle('mini')}
-      >
-        <label className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-200 cursor-pointer">
-          <span>Exibir mini-foto 3×4 sobre o calendário</span>
-          <input
-            type="checkbox"
-            checked={config.showMiniPhoto}
-            onChange={(e) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                showMiniPhoto: e.target.checked,
-              }))
-            }
-            className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-          />
-        </label>
-
-        {config.showMiniPhoto && (
-          <div className="space-y-4">
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Arraste a mini-foto diretamente sobre o preview ou ajuste com precisão abaixo.
-            </p>
-
-            <NumericSliderRow
-              label="Largura (proporção 3:4 fixa)"
-              unit="cm"
-              value={config.miniWCm}
-              min={1.0}
-              max={4.0}
-              step={0.01}
-              decimals={2}
-              subLabel={`${miniWpx}×${miniHpx} px (${miniHCm.toFixed(2)} cm alt.)`}
-              onChange={(val) =>
+      {/* 4. Calendário de Bolso — only in 3x4_cal */}
+      {isCalMode && (
+        <AccordionSection
+          title="Calendário de Bolso"
+          icon={<Calendar className="w-4 h-4" />}
+          isOpen={openSections.calendar}
+          onToggle={() => toggle('calendar')}
+        >
+          <label className="flex items-center justify-between gap-2 text-xs text-zinc-200 cursor-pointer">
+            <span>Manter proporção da arte</span>
+            <input
+              type="checkbox"
+              checked={config.calKeepAspect}
+              onChange={(e) =>
                 onChangeConfig((prev) => ({
                   ...prev,
-                  miniWCm: Math.max(0.5, val),
+                  calKeepAspect: e.target.checked,
                 }))
               }
+              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
             />
-            <NumericSliderRow
-              label="Posição X"
-              unit="cm"
-              value={config.miniXCm}
-              min={0}
-              max={9.5}
-              step={0.01}
-              decimals={2}
-              subLabel={`${Math.round(config.miniXCm * PPCM)} px`}
-              onChange={(val) =>
-                onChangeConfig((prev) => ({ ...prev, miniXCm: val }))
-              }
-            />
-            <NumericSliderRow
-              label="Posição Y"
-              unit="cm"
-              value={config.miniYCm}
-              min={6}
-              max={14}
-              step={0.01}
-              decimals={2}
-              subLabel={`${Math.round(config.miniYCm * PPCM)} px`}
-              onChange={(val) =>
-                onChangeConfig((prev) => ({ ...prev, miniYCm: val }))
-              }
-            />
-            <NumericSliderRow
-              label="Borda branca fina opcional"
-              unit="mm"
-              value={config.miniBorderMm}
-              min={0}
-              max={3}
-              step={0.1}
-              decimals={1}
-              subLabel={`${Math.round(config.miniBorderMm * PPMM)} px`}
-              onChange={(val) =>
+          </label>
+
+          <NumericSliderRow
+            label="Largura do calendário"
+            unit="cm"
+            value={config.calWCm}
+            min={5}
+            max={10}
+            step={0.02}
+            decimals={2}
+            subLabel={`${Math.round(config.calWCm * PPCM)} px`}
+            onChange={(newW) =>
+              onChangeConfig((prev) => {
+                const safeW = Math.max(2, newW);
+                const nextH = prev.calKeepAspect
+                  ? safeW / prev.calNaturalAspect
+                  : prev.calHCm;
+                return { ...prev, calWCm: safeW, calHCm: nextH };
+              })
+            }
+          />
+          <NumericSliderRow
+            label="Altura do calendário"
+            unit="cm"
+            value={config.calHCm}
+            min={3}
+            max={8}
+            step={0.02}
+            decimals={2}
+            subLabel={`${Math.round(config.calHCm * PPCM)} px`}
+            onChange={(newH) =>
+              onChangeConfig((prev) => {
+                const safeH = Math.max(2, newH);
+                const nextW = prev.calKeepAspect
+                  ? safeH * prev.calNaturalAspect
+                  : prev.calWCm;
+                return { ...prev, calHCm: safeH, calWCm: nextW };
+              })
+            }
+          />
+          <NumericSliderRow
+            label="Posição X"
+            unit="cm"
+            value={config.calXCm}
+            min={0}
+            max={3}
+            step={0.01}
+            decimals={2}
+            subLabel={`${Math.round(config.calXCm * PPCM)} px`}
+            onChange={(val) =>
+              onChangeConfig((prev) => ({ ...prev, calXCm: val }))
+            }
+          />
+          <NumericSliderRow
+            label="Posição Y"
+            unit="cm"
+            value={config.calYCm}
+            min={6}
+            max={11}
+            step={0.01}
+            decimals={2}
+            subLabel={`${Math.round(config.calYCm * PPCM)} px`}
+            onChange={(val) =>
+              onChangeConfig((prev) => ({ ...prev, calYCm: val }))
+            }
+          />
+        </AccordionSection>
+      )}
+
+      {/* 5. Mini-Foto (Canto Direito do Calendário) — only in 3x4_cal */}
+      {isCalMode && (
+        <AccordionSection
+          title="Mini-Foto (Canto Direito)"
+          icon={<UserSquare2 className="w-4 h-4" />}
+          isOpen={openSections.mini}
+          onToggle={() => toggle('mini')}
+        >
+          <label className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-200 cursor-pointer">
+            <span>Exibir mini-foto 3×4 sobre o calendário</span>
+            <input
+              type="checkbox"
+              checked={config.showMiniPhoto}
+              onChange={(e) =>
                 onChangeConfig((prev) => ({
                   ...prev,
-                  miniBorderMm: Math.max(0, val),
+                  showMiniPhoto: e.target.checked,
                 }))
               }
+              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
             />
-          </div>
-        )}
-      </AccordionSection>
+          </label>
 
-      {/* 5. Folha & Presets */}
+          {config.showMiniPhoto && (
+            <div className="space-y-4">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Arraste a mini-foto diretamente sobre o preview ou ajuste com precisão abaixo.
+              </p>
+
+              <NumericSliderRow
+                label="Largura (proporção 3:4 fixa)"
+                unit="cm"
+                value={config.miniWCm}
+                min={1.0}
+                max={4.0}
+                step={0.01}
+                decimals={2}
+                subLabel={`${miniWpx}×${miniHpx} px (${miniHCm.toFixed(2)} cm alt.)`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    miniWCm: Math.max(0.5, val),
+                  }))
+                }
+              />
+              <NumericSliderRow
+                label="Posição X"
+                unit="cm"
+                value={config.miniXCm}
+                min={0}
+                max={9.5}
+                step={0.01}
+                decimals={2}
+                subLabel={`${Math.round(config.miniXCm * PPCM)} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, miniXCm: val }))
+                }
+              />
+              <NumericSliderRow
+                label="Posição Y"
+                unit="cm"
+                value={config.miniYCm}
+                min={6}
+                max={14}
+                step={0.01}
+                decimals={2}
+                subLabel={`${Math.round(config.miniYCm * PPCM)} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, miniYCm: val }))
+                }
+              />
+              <NumericSliderRow
+                label="Borda branca fina opcional"
+                unit="mm"
+                value={config.miniBorderMm}
+                min={0}
+                max={3}
+                step={0.1}
+                decimals={1}
+                subLabel={`${Math.round(config.miniBorderMm * PPMM)} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    miniBorderMm: Math.max(0, val),
+                  }))
+                }
+              />
+            </div>
+          )}
+        </AccordionSection>
+      )}
+
+      {/* 6. Folha & Presets */}
       <AccordionSection
         title="Folha & Presets"
         icon={<Sliders className="w-4 h-4" />}
@@ -705,8 +1004,8 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
             {(
               [
-                ['portrait', 'Retrato 10×15'],
-                ['landscape', 'Paisagem 15×10'],
+                ['portrait', `Retrato ${dims.portraitCmLabel}`],
+                ['landscape', `Paisagem ${dims.landscapeCmLabel}`],
               ] as [Orientation, string][]
             ).map(([ori, label]) => (
               <button

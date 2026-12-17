@@ -4,18 +4,86 @@ export const PPMM = 30;  // Strictly 30 pixels per millimeter
 export const SHEET_PORTRAIT_W = 3000;
 export const SHEET_PORTRAIT_H = 4500;
 
+export const SHEET_POLAROID_W = 2700; // 9.00 cm @ 300 ppcm
+export const SHEET_POLAROID_H = 3600; // 12.00 cm @ 300 ppcm
+
 export const PHOTO_3X4_W = 900;  // 3.00 cm @ 300 ppcm
 export const PHOTO_3X4_H = 1200; // 4.00 cm @ 300 ppcm
+
+export const PHOTO_5X5_W = 1500; // 5.00 cm @ 300 ppcm
+export const PHOTO_5X5_H = 1500; // 5.00 cm @ 300 ppcm
+
+export const PHOTO_5X7_W = 1500; // 5.00 cm @ 300 ppcm
+export const PHOTO_5X7_H = 2100; // 7.00 cm @ 300 ppcm
+
+export const PHOTO_POLAROID_DEFAULT_CM = 7.8; // 2340 × 2340 px (margins 0.60 cm = 180 px)
+export const PHOTO_POLAROID_W = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2340 px
+export const PHOTO_POLAROID_H = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2340 px
 
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
 
+export const POLAROID_SVG_VIEWBOX_W = 255.12; // 9.00 cm in pt
+export const POLAROID_SVG_VIEWBOX_H = 340.16; // 12.00 cm in pt
+
 export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_24946e14.png`;
+
+export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid';
+
+export type PolaroidFontFamily =
+  | 'Caveat'
+  | 'Patrick Hand'
+  | 'Indie Flower'
+  | 'Shadows Into Light';
+
+export const POLAROID_FONTS: {
+  id: PolaroidFontFamily;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'Caveat', label: 'Caveat', hint: 'Manuscrita clássica' },
+  { id: 'Patrick Hand', label: 'Patrick Hand', hint: 'Caneta marcador' },
+  { id: 'Indie Flower', label: 'Indie Flower', hint: 'Leve e descontraída' },
+  { id: 'Shadows Into Light', label: 'Shadows Into Light', hint: 'Traço fino elegante' },
+];
+
+export const EDITOR_MODES: {
+  id: EditorMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+}[] = [
+  {
+    id: '3x4_cal',
+    label: '3×4 + Calendário',
+    shortLabel: '3×4 + Calendário',
+    description: '6 fotos 3×4 cm + calendário 2027 e mini-foto',
+  },
+  {
+    id: '5x5',
+    label: '5×5 (Folha 10×15)',
+    shortLabel: '5×5 (10×15)',
+    description: '4 fotos 5×5 cm (2×2) · sem calendário',
+  },
+  {
+    id: '5x7',
+    label: '5×7 (Folha 10×15)',
+    shortLabel: '5×7 (10×15)',
+    description: '4 fotos 5×7 cm (2×2) · sem calendário',
+  },
+  {
+    id: 'polaroid',
+    label: 'Polaroid (Folha 9×12)',
+    shortLabel: 'Polaroid',
+    description: 'Folha 9×12 cm · foto 1:1 centralizada e legenda',
+  },
+];
 
 export const STORAGE_KEYS = {
   CALENDAR_DATA_URL: 'lira_lab_calendar_2027_v1',
   CALENDAR_NAME: 'lira_lab_calendar_name_v1',
-  PRESET_CONFIG: 'lira_lab_preset_config_v1',
+  LEGACY_PRESET_3X4: 'lira_lab_preset_config_v1',
+  presetForMode: (mode: EditorMode) => `lira_lab_preset_${mode}_v1`,
 } as const;
 
 export type Orientation = 'portrait' | 'landscape';
@@ -27,14 +95,14 @@ export interface LayoutConfig {
   sheetBgColor: string;
   guideOpacity: number; // 0 to 100 (preview only)
 
-  // 6-photo grid adjustments
-  gridOffsetXMm: number; // delta from 87 px (in mm)
-  gridOffsetYMm: number; // delta from 91 px (in mm)
-  gridGapHMm: number;    // gap between columns in mm (SVG default = 10/30 mm)
-  gridGapVMm: number;    // gap between rows in mm (SVG default = 8/30 mm)
+  // Photo grid adjustments
+  gridOffsetXMm: number; // delta from SVG base X (in mm)
+  gridOffsetYMm: number; // delta from SVG base Y (in mm)
+  gridGapHMm: number;    // gap between columns in mm
+  gridGapVMm: number;    // gap between rows in mm
   cutLinesMode: CutLinesMode;
 
-  // Pocket calendar (2027)
+  // Pocket calendar (2027) — used only in '3x4_cal'
   calXCm: number;
   calYCm: number;
   calWCm: number;
@@ -42,12 +110,20 @@ export interface LayoutConfig {
   calKeepAspect: boolean;
   calNaturalAspect: number; // w / h
 
-  // Mini 3x4 photo over calendar
+  // Mini 3x4 photo over calendar — used only in '3x4_cal'
   showMiniPhoto: boolean;
   miniXCm: number;
   miniYCm: number;
   miniWCm: number; // height is always miniWCm * (4/3)
   miniBorderMm: number;
+
+  // Polaroid 9x12 settings — used only in 'polaroid'
+  polaroidPhotoSizeCm: number;
+  polaroidCaption: string;
+  polaroidFont: PolaroidFontFamily;
+  polaroidFontSizeMm: number;
+  polaroidTextColor: string;
+  polaroidCaptionOffsetYMm: number;
 }
 
 export const SVG_DEFAULT_CONFIG: LayoutConfig = {
@@ -73,21 +149,148 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
   miniYCm: 2833 / PPCM,  // 9.4433 cm -> 2833 px
   miniWCm: 676 / PPCM,   // 2.2533 cm -> 676 px (h = 901 px)
   miniBorderMm: 0,
+
+  polaroidPhotoSizeCm: PHOTO_POLAROID_DEFAULT_CM,
+  polaroidCaption: '',
+  polaroidFont: 'Caveat',
+  polaroidFontSizeMm: 5.5,
+  polaroidTextColor: '#18181B',
+  polaroidCaptionOffsetYMm: 0,
 };
 
-export const MODELO_3X4_SVG_XML = `<?xml version="1.0" encoding="UTF-8"?>
-<svg id="Camada_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 283.46 425.2">
-  <defs>
-    <style>
-      .st0 { fill: #fff; }
-    </style>
-  </defs>
-  <rect x="8.25" y="8.57" width="85.04" height="113.39"/>
-  <rect x="94.23" y="8.57" width="85.04" height="113.39"/>
-  <rect x="180.21" y="8.57" width="85.04" height="113.39"/>
-  <rect x="8.25" y="122.74" width="85.04" height="113.39"/>
-  <rect x="94.23" y="122.74" width="85.04" height="113.39"/>
-  <rect x="180.21" y="122.74" width="85.04" height="113.39"/>
-  <rect x="53" y="192.3" width="179.03" height="268.54" transform="translate(-184.05 469.09) rotate(-90)"/>
-  <rect class="st0" x="205.14" y="267.66" width="63.83" height="85.11"/>
-</svg>`;
+export const SVG_DEFAULT_5X5_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+};
+
+export const SVG_DEFAULT_5X7_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+};
+
+export const SVG_DEFAULT_POLAROID_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+  cutLinesMode: 'preview',
+  polaroidPhotoSizeCm: PHOTO_POLAROID_DEFAULT_CM, // 7.80 cm = 2340 px
+  polaroidCaption: '',
+  polaroidFont: 'Caveat',
+  polaroidFontSizeMm: 5.5,
+  polaroidTextColor: '#18181B',
+  polaroidCaptionOffsetYMm: 0,
+};
+
+export function getDefaultConfigForMode(mode: EditorMode): LayoutConfig {
+  if (mode === '5x5') return { ...SVG_DEFAULT_5X5_CONFIG };
+  if (mode === '5x7') return { ...SVG_DEFAULT_5X7_CONFIG };
+  if (mode === 'polaroid') return { ...SVG_DEFAULT_POLAROID_CONFIG };
+  return { ...SVG_DEFAULT_CONFIG };
+}
+
+export interface SheetDimensions {
+  portraitW: number;
+  portraitH: number;
+  w: number;
+  h: number;
+  cmLabel: string;
+  portraitCmLabel: string;
+  landscapeCmLabel: string;
+  svgViewBoxW: number;
+  svgViewBoxH: number;
+}
+
+export function getSheetDimensions(
+  mode: EditorMode,
+  orientation: Orientation
+): SheetDimensions {
+  const isPolaroid = mode === 'polaroid';
+  const portraitW = isPolaroid ? SHEET_POLAROID_W : SHEET_PORTRAIT_W;
+  const portraitH = isPolaroid ? SHEET_POLAROID_H : SHEET_PORTRAIT_H;
+  const isLandscape = orientation === 'landscape';
+  const portraitCmLabel = isPolaroid ? '9×12' : '10×15';
+  const landscapeCmLabel = isPolaroid ? '12×9' : '15×10';
+  return {
+    portraitW,
+    portraitH,
+    w: isLandscape ? portraitH : portraitW,
+    h: isLandscape ? portraitW : portraitH,
+    cmLabel: isLandscape
+      ? isPolaroid
+        ? '12 × 9 cm'
+        : '15 × 10 cm'
+      : isPolaroid
+        ? '9 × 12 cm'
+        : '10 × 15 cm',
+    portraitCmLabel,
+    landscapeCmLabel,
+    svgViewBoxW: isPolaroid ? POLAROID_SVG_VIEWBOX_W : SVG_VIEWBOX_W,
+    svgViewBoxH: isPolaroid ? POLAROID_SVG_VIEWBOX_H : SVG_VIEWBOX_H,
+  };
+}
+
+export interface ModeGridSpec {
+  cols: number;
+  rows: number;
+  baseX: number;
+  baseY: number;
+  photoW: number;
+  photoH: number;
+  labelShort: string;
+}
+
+export function getModeGridSpec(mode: EditorMode): ModeGridSpec {
+  if (mode === '5x5') {
+    return {
+      cols: 2,
+      rows: 2,
+      baseX: 0,
+      baseY: 91, // 8.57 * (4500 / 425.2) = 90.70 -> 91 px
+      photoW: PHOTO_5X5_W,
+      photoH: PHOTO_5X5_H,
+      labelShort: '5×5',
+    };
+  }
+  if (mode === '5x7') {
+    return {
+      cols: 2,
+      rows: 2,
+      baseX: 0,
+      baseY: 91, // 8.57 * (4500 / 425.2) = 90.70 -> 91 px
+      photoW: PHOTO_5X7_W,
+      photoH: PHOTO_5X7_H,
+      labelShort: '5×7',
+    };
+  }
+  if (mode === 'polaroid') {
+    return {
+      cols: 1,
+      rows: 1,
+      baseX: 180,
+      baseY: 630,
+      photoW: PHOTO_POLAROID_W,
+      photoH: PHOTO_POLAROID_H,
+      labelShort: 'Polaroid',
+    };
+  }
+  return {
+    cols: 3,
+    rows: 2,
+    baseX: 87,
+    baseY: 91,
+    photoW: PHOTO_3X4_W,
+    photoH: PHOTO_3X4_H,
+    labelShort: '3×4',
+  };
+}

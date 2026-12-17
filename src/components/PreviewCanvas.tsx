@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Crop,
   Download,
   Eye,
   Maximize2,
@@ -8,12 +9,13 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  EditorMode,
+  getModeGridSpec,
+  getSheetDimensions,
   LayoutConfig,
   PPCM,
   SHEET_PORTRAIT_H,
   SHEET_PORTRAIT_W,
-  SVG_VIEWBOX_H,
-  SVG_VIEWBOX_W,
   ZoomMode,
 } from '../types/layout';
 import {
@@ -31,21 +33,27 @@ export interface LastExportInfo {
 }
 
 interface PreviewCanvasProps {
+  mode: EditorMode;
   config: LayoutConfig;
   onChangeConfig: (updater: (prev: LayoutConfig) => LayoutConfig) => void;
   photoImg: CanvasImageSource | null;
+  polaroidCroppedImg: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
   onSelectPhotoFile: (file: File) => void;
+  onOpenPolaroidCrop: () => void;
   onExportJpeg: () => void;
   lastExport: LastExportInfo | null;
 }
 
 export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
+  mode,
   config,
   onChangeConfig,
   photoImg,
+  polaroidCroppedImg,
   calendarImg,
   onSelectPhotoFile,
+  onOpenPolaroidCrop,
   onExportJpeg,
   lastExport,
 }) => {
@@ -61,10 +69,37 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const [isDraggingMini, setIsDraggingMini] = useState(false);
   const [isHoveringMini, setIsHoveringMini] = useState(false);
   const [isFileDropOver, setIsFileDropOver] = useState(false);
+  const [fontRevision, setFontRevision] = useState(0);
 
   const isLandscape = config.orientation === 'landscape';
-  const canvasW = isLandscape ? SHEET_PORTRAIT_H : SHEET_PORTRAIT_W;
-  const canvasH = isLandscape ? SHEET_PORTRAIT_W : SHEET_PORTRAIT_H;
+  const isCalMode = mode === '3x4_cal';
+  const isPolaroid = mode === 'polaroid';
+  const spec = getModeGridSpec(mode);
+  const dims = getSheetDimensions(mode, config.orientation);
+  const canvasW = dims.w;
+  const canvasH = dims.h;
+
+  // Ensure Google Fonts trigger a canvas redraw as soon as loaded
+  useEffect(() => {
+    if (!isPolaroid || typeof document === 'undefined' || !('fonts' in document)) return;
+    let cancelled = false;
+    const weight = config.polaroidFont === 'Caveat' ? 500 : 400;
+    document.fonts
+      .load(`${weight} 48px "${config.polaroidFont}"`)
+      .then(() => {
+        if (!cancelled) setFontRevision((v) => v + 1);
+      })
+      .catch(() => {});
+
+    const onLoadingDone = () => {
+      if (!cancelled) setFontRevision((v) => v + 1);
+    };
+    document.fonts.addEventListener?.('loadingdone', onLoadingDone);
+    return () => {
+      cancelled = true;
+      document.fonts.removeEventListener?.('loadingdone', onLoadingDone);
+    };
+  }, [isPolaroid, config.polaroidFont]);
 
   // Render preview via requestAnimationFrame for smooth slider & drag responsiveness
   useEffect(() => {
@@ -77,8 +112,10 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
     rafRef.current = requestAnimationFrame(() => {
       renderSheetToCanvas(canvas, {
+        mode,
         config,
         photoImg,
+        polaroidCroppedImg,
         calendarImg,
         isExport: false,
         isDraggingMini,
@@ -91,11 +128,20 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         cancelAnimationFrame(rafRef.current);
       }
     };
-  }, [config, photoImg, calendarImg, isDraggingMini, isHoveringMini]);
+  }, [
+    mode,
+    config,
+    photoImg,
+    polaroidCroppedImg,
+    calendarImg,
+    isDraggingMini,
+    isHoveringMini,
+    fontRevision,
+  ]);
 
   const hitTestMini = (sheetX: number, sheetY: number): boolean => {
-    if (!config.showMiniPhoto) return false;
-    const geom = computeSheetGeometry(config);
+    if (!isCalMode || !config.showMiniPhoto) return false;
+    const geom = computeSheetGeometry(config, mode);
     const m = geom.miniPhotoRect;
     const b = geom.miniBorderPx + 20;
     return (
@@ -108,11 +154,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas || !config.showMiniPhoto) return;
+    if (!canvas || !isCalMode || !config.showMiniPhoto) return;
 
-    const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation);
+    const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation, mode);
     if (hitTestMini(pt.x, pt.y)) {
-      const geom = computeSheetGeometry(config);
+      const geom = computeSheetGeometry(config, mode);
       dragStateRef.current = {
         active: true,
         offsetXpx: pt.x - geom.miniPhotoRect.x,
@@ -127,7 +173,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation);
+    const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation, mode);
 
     if (dragStateRef.current.active) {
       const rawXpx = pt.x - dragStateRef.current.offsetXpx;
@@ -175,6 +221,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   // Compute CSS display sizing based on zoom mode
   const getCanvasStyle = (): React.CSSProperties => {
     if (zoomMode === 'fit') {
+      if (isPolaroid) {
+        return isLandscape
+          ? { width: 'min(100%, 840px)', maxHeight: 'calc(100vh - 210px)', aspectRatio: '4 / 3' }
+          : { height: 'min(calc(100vh - 210px), 780px)', maxWidth: '100%', aspectRatio: '3 / 4' };
+      }
       return isLandscape
         ? { width: 'min(100%, 880px)', maxHeight: 'calc(100vh - 210px)', aspectRatio: '3 / 2' }
         : { height: 'min(calc(100vh - 210px), 780px)', maxWidth: '100%', aspectRatio: '2 / 3' };
@@ -186,9 +237,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     };
   };
 
-  const specSummary = isLandscape
-    ? '4500 × 3000 px (15 × 10 cm @ 300 ppcm)'
-    : '3000 × 4500 px (10 × 15 cm @ 300 ppcm)';
+  const specSummary = `${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`;
 
   return (
     <main className="flex-1 min-w-0 flex flex-col bg-[#080A0D] overflow-hidden">
@@ -208,7 +257,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#171B22] hover:bg-[#202630] border border-[#272D38] rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
             <RotateCw className="w-3.5 h-3.5 text-amber-400" />
-            <span>{isLandscape ? 'Paisagem 15×10' : 'Retrato 10×15'}</span>
+            <span>
+              {isLandscape
+                ? `Paisagem ${dims.landscapeCmLabel}`
+                : `Retrato ${dims.portraitCmLabel}`}
+            </span>
           </button>
 
           {/* Guide quick toggle */}
@@ -234,7 +287,18 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             </span>
           </button>
 
-          {config.showMiniPhoto && (
+          {isPolaroid && photoImg && (
+            <button
+              type="button"
+              onClick={onOpenPolaroidCrop}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>Recortar 1:1</span>
+            </button>
+          )}
+
+          {isCalMode && config.showMiniPhoto && (
             <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-zinc-400 whitespace-nowrap">
               <Move className="w-3.5 h-3.5 text-zinc-500" />
               <span>Arraste a mini-foto no preview</span>
@@ -307,13 +371,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             }}
           />
 
-          {/* Preview-only modelo 3x4.svg overlay */}
+          {/* Preview-only SVG template overlay for the active mode */}
           {config.guideOpacity > 0 && (
             <svg
               viewBox={
                 isLandscape
-                  ? `0 0 ${SVG_VIEWBOX_H} ${SVG_VIEWBOX_W}`
-                  : `0 0 ${SVG_VIEWBOX_W} ${SVG_VIEWBOX_H}`
+                  ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
+                  : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
               }
               className="absolute inset-0 w-full h-full pointer-events-none"
               style={{ opacity: config.guideOpacity / 100 }}
@@ -322,40 +386,102 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               <g
                 transform={
                   isLandscape
-                    ? `translate(0, ${SVG_VIEWBOX_W}) rotate(-90)`
+                    ? `translate(0, ${dims.svgViewBoxW}) rotate(-90)`
                     : undefined
                 }
               >
-                {/* 6 upper 3x4 boxes */}
-                <rect x="8.25" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
-                <rect x="94.23" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
-                <rect x="180.21" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
-                <rect x="8.25" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
-                <rect x="94.23" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
-                <rect x="180.21" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                {mode === '3x4_cal' && (
+                  <>
+                    <rect x="8.25" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="94.23" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="180.21" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="8.25" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="94.23" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="180.21" y="122.74" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect
+                      x="53"
+                      y="192.3"
+                      width="179.03"
+                      height="268.54"
+                      transform="translate(-184.05 469.09) rotate(-90)"
+                      fill="rgba(245,158,11,0.10)"
+                      stroke="#F59E0B"
+                      strokeWidth="0.7"
+                    />
+                    <rect
+                      x="205.14"
+                      y="267.66"
+                      width="63.83"
+                      height="85.11"
+                      fill="rgba(244,63,94,0.18)"
+                      stroke="#F43F5E"
+                      strokeWidth="0.8"
+                    />
+                  </>
+                )}
 
-                {/* Rotated calendar area from modelo 3x4.svg */}
-                <rect
-                  x="53"
-                  y="192.3"
-                  width="179.03"
-                  height="268.54"
-                  transform="translate(-184.05 469.09) rotate(-90)"
-                  fill="rgba(245,158,11,0.10)"
-                  stroke="#F59E0B"
-                  strokeWidth="0.7"
-                />
+                {mode === '5x5' && (
+                  <>
+                    <rect x="0" y="8.57" width="141.73" height="141.73" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="0" y="150.31" width="141.73" height="141.73" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="141.73" y="8.57" width="141.73" height="141.73" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="141.73" y="150.31" width="141.73" height="141.73" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                  </>
+                )}
 
-                {/* Mini 3x4 box over calendar */}
-                <rect
-                  x="205.14"
-                  y="267.66"
-                  width="63.83"
-                  height="85.11"
-                  fill="rgba(244,63,94,0.18)"
-                  stroke="#F43F5E"
-                  strokeWidth="0.8"
-                />
+                {mode === '5x7' && (
+                  <>
+                    <rect x="0" y="8.57" width="141.73" height="198.43" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="141.73" y="8.57" width="141.73" height="198.43" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="0" y="207" width="141.73" height="198.43" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                    <rect x="141.73" y="207" width="141.73" height="198.43" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" strokeWidth="0.7" />
+                  </>
+                )}
+
+                {mode === 'polaroid' && (
+                  <>
+                    {/* Outer 9x12 sheet + top guillotine cut reference */}
+                    <rect
+                      x="0.35"
+                      y="0.35"
+                      width="254.42"
+                      height="339.46"
+                      fill="none"
+                      stroke="#94A3B8"
+                      strokeWidth="0.7"
+                    />
+                    <line
+                      x1="0"
+                      y1="42.52"
+                      x2="255.12"
+                      y2="42.52"
+                      stroke="#F59E0B"
+                      strokeWidth="0.7"
+                      strokeDasharray="4 2.5"
+                    />
+                    {/* Centered 1:1 square photo guide (7.80 x 7.80 cm) */}
+                    <rect
+                      x="17.01"
+                      y="59.53"
+                      width="221.1"
+                      height="221.1"
+                      fill="rgba(6,182,212,0.14)"
+                      stroke="#06B6D4"
+                      strokeWidth="0.8"
+                    />
+                    {/* Caption safe zone */}
+                    <rect
+                      x="17.01"
+                      y="286"
+                      width="221.1"
+                      height="48"
+                      fill="rgba(245,158,11,0.10)"
+                      stroke="#F59E0B"
+                      strokeWidth="0.7"
+                      strokeDasharray="3 2"
+                    />
+                  </>
+                )}
               </g>
             </svg>
           )}
@@ -366,10 +492,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           <div className="absolute inset-4 rounded-xl border-2 border-dashed border-amber-400 bg-[#0B0D10]/85 backdrop-blur-xs flex flex-col items-center justify-center gap-3 pointer-events-none z-20">
             <Upload className="w-10 h-10 text-amber-400" />
             <p className="text-base font-semibold text-zinc-100">
-              Solte a foto 3×4 para preencher a folha
+              {isPolaroid
+                ? 'Solte a foto para recortar em Polaroid 1:1'
+                : `Solte a foto ${spec.labelShort} para preencher a folha`}
             </p>
             <p className="text-xs text-zinc-400">
-              Preenchimento automático das 6 fotos + mini-foto do calendário
+              {isCalMode
+                ? 'Preenchimento automático das 6 fotos + mini-foto do calendário'
+                : isPolaroid
+                  ? 'Abre o recorte quadrado 1:1 com zoom e bordas brancas na folha 9×12'
+                  : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
             </p>
           </div>
         )}

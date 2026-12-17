@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Header } from './components/Header';
+import { PolaroidCropModal } from './components/PolaroidCropModal';
 import { LastExportInfo, PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
 import {
   DEFAULT_CALENDAR_ASSET_URL,
+  EDITOR_MODES,
+  EditorMode,
+  getDefaultConfigForMode,
+  getModeGridSpec,
   LayoutConfig,
   STORAGE_KEYS,
   SVG_DEFAULT_CONFIG,
@@ -60,26 +65,61 @@ function canvasSourceToDataUrl(src: CanvasImageSource): string | null {
   }
 }
 
-function readInitialConfig(): LayoutConfig {
+function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
+  const defaults = getDefaultConfigForMode(mode);
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.PRESET_CONFIG);
+    const raw =
+      localStorage.getItem(STORAGE_KEYS.presetForMode(mode)) ??
+      (mode === '3x4_cal'
+        ? localStorage.getItem(STORAGE_KEYS.LEGACY_PRESET_3X4)
+        : null);
     if (raw) {
-      return { ...SVG_DEFAULT_CONFIG, ...JSON.parse(raw) };
+      return { ...defaults, ...JSON.parse(raw) };
     }
   } catch {
     // Ignore malformed stored preset
   }
-  return { ...SVG_DEFAULT_CONFIG };
+  return defaults;
+}
+
+function readAllInitialConfigs(): Record<EditorMode, LayoutConfig> {
+  return {
+    '3x4_cal': readStoredConfigForMode('3x4_cal'),
+    '5x5': readStoredConfigForMode('5x5'),
+    '5x7': readStoredConfigForMode('5x7'),
+    polaroid: readStoredConfigForMode('polaroid'),
+  };
 }
 
 export default function App() {
-  const [config, setConfig] = useState<LayoutConfig>(readInitialConfig);
+  // Always start in '3x4_cal' mode on page open/reload
+  const [mode, setMode] = useState<EditorMode>('3x4_cal');
+  const [configsByMode, setConfigsByMode] = useState<Record<EditorMode, LayoutConfig>>(
+    readAllInitialConfigs
+  );
 
-  // Customer 3x4 photo state
+  const config = configsByMode[mode];
+
+  const handleChangeConfig = useCallback(
+    (updater: (prev: LayoutConfig) => LayoutConfig) => {
+      setConfigsByMode((prevAll) => ({
+        ...prevAll,
+        [mode]: updater(prevAll[mode]),
+      }));
+    },
+    [mode]
+  );
+
+  // Customer photo state
   const [photoImg, setPhotoImg] = useState<CanvasImageSource | null>(null);
   const [photoName, setPhotoName] = useState<string | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoDimensions, setPhotoDimensions] = useState<{ w: number; h: number } | null>(null);
+
+  // Polaroid 1:1 cropped canvas state (preserves raw photoImg for re-cropping)
+  const [polaroidCroppedCanvas, setPolaroidCroppedCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [polaroidCroppedPreviewUrl, setPolaroidCroppedPreviewUrl] = useState<string | null>(null);
+  const [isCropModalOpen, setIsCropModalOpen] = useState(false);
 
   // Pocket calendar: starts with synchronous fallback canvas while 2027.png / cached image loads
   const [calendarImg, setCalendarImg] = useState<CanvasImageSource>(() =>
@@ -105,6 +145,18 @@ export default function App() {
     }, 2800);
   }, []);
 
+  const handleSelectMode = useCallback(
+    (nextMode: EditorMode) => {
+      if (nextMode === mode) return;
+      setMode(nextMode);
+      const item = EDITOR_MODES.find((m) => m.id === nextMode);
+      if (item) {
+        showToast(`Modo alterado para ${item.label}.`);
+      }
+    },
+    [mode, showToast]
+  );
+
   // Load embedded 2027.png default + check localStorage cached calendar on mount
   useEffect(() => {
     let cancelled = false;
@@ -114,7 +166,6 @@ export default function App() {
         if (cancelled) return;
         setDefaultCalendarImg(defaultImg);
 
-        // Only apply default if no custom cached calendar is stored
         let savedCalUrl: string | null = null;
         try {
           savedCalUrl = localStorage.getItem(STORAGE_KEYS.CALENDAR_DATA_URL);
@@ -124,9 +175,12 @@ export default function App() {
         if (!savedCalUrl) {
           setCalendarImg(defaultImg);
           setIsCustomCalendar(false);
-          setConfig((prev) => ({
-            ...prev,
-            calNaturalAspect: defaultImg.naturalWidth / defaultImg.naturalHeight,
+          setConfigsByMode((prevAll) => ({
+            ...prevAll,
+            '3x4_cal': {
+              ...prevAll['3x4_cal'],
+              calNaturalAspect: defaultImg.naturalWidth / defaultImg.naturalHeight,
+            },
           }));
         }
       })
@@ -145,9 +199,12 @@ export default function App() {
             setCalendarDataUrl(savedCalUrl);
             setCalendarName(savedCalName || 'Calendário salvo');
             setIsCustomCalendar(true);
-            setConfig((prev) => ({
-              ...prev,
-              calNaturalAspect: img.naturalWidth / img.naturalHeight,
+            setConfigsByMode((prevAll) => ({
+              ...prevAll,
+              '3x4_cal': {
+                ...prevAll['3x4_cal'],
+                calNaturalAspect: img.naturalWidth / img.naturalHeight,
+              },
             }));
           })
           .catch(() => {
@@ -168,33 +225,67 @@ export default function App() {
       try {
         const dataUrl = await readFileAsDataUrl(file);
         const img = await loadImageFromUrl(dataUrl);
+        const spec = getModeGridSpec(mode);
         setPhotoImg(img);
         setPhotoName(file.name);
         setPhotoPreviewUrl(dataUrl);
         setPhotoDimensions({ w: img.naturalWidth, h: img.naturalHeight });
-        showToast(`Foto "${file.name}" aplicada às 6 posições + mini-foto.`);
+        setPolaroidCroppedCanvas(null);
+        setPolaroidCroppedPreviewUrl(null);
+
+        if (mode === 'polaroid') {
+          setIsCropModalOpen(true);
+        } else {
+          showToast(
+            mode === '3x4_cal'
+              ? `Foto "${file.name}" aplicada às 6 posições + mini-foto.`
+              : `Foto "${file.name}" aplicada às ${spec.cols * spec.rows} posições ${spec.labelShort}.`
+          );
+        }
       } catch {
         showToast('Não foi possível ler a imagem selecionada.');
       }
     },
-    [showToast]
+    [mode, showToast]
   );
 
   const handleLoadSamplePhoto = useCallback(() => {
-    const sample = createSamplePortraitCanvas();
+    const sample = createSamplePortraitCanvas(mode);
+    const spec = getModeGridSpec(mode);
+    const nameSlug = mode === '3x4_cal' ? '3x4' : mode;
+    const dataUrl = sample.toDataURL('image/png');
     setPhotoImg(sample);
-    setPhotoName('retrato_teste_3x4.png');
-    setPhotoPreviewUrl(sample.toDataURL('image/png'));
+    setPhotoName(`retrato_teste_${nameSlug}.png`);
+    setPhotoPreviewUrl(dataUrl);
     setPhotoDimensions({ w: sample.width, h: sample.height });
-    showToast('Foto de teste 3×4 carregada.');
-  }, [showToast]);
+    if (mode === 'polaroid') {
+      setPolaroidCroppedCanvas(sample);
+      setPolaroidCroppedPreviewUrl(dataUrl);
+    } else {
+      setPolaroidCroppedCanvas(null);
+      setPolaroidCroppedPreviewUrl(null);
+    }
+    showToast(`Foto de teste ${spec.labelShort} carregada.`);
+  }, [mode, showToast]);
 
   const handleClearPhoto = useCallback(() => {
     setPhotoImg(null);
     setPhotoName(null);
     setPhotoPreviewUrl(null);
     setPhotoDimensions(null);
+    setPolaroidCroppedCanvas(null);
+    setPolaroidCroppedPreviewUrl(null);
   }, []);
+
+  const handleConfirmPolaroidCrop = useCallback(
+    (cropped: HTMLCanvasElement) => {
+      setPolaroidCroppedCanvas(cropped);
+      setPolaroidCroppedPreviewUrl(cropped.toDataURL('image/png'));
+      setIsCropModalOpen(false);
+      showToast('Recorte 1:1 aplicado à Polaroid 9×12.');
+    },
+    [showToast]
+  );
 
   const handleSelectCalendarFile = useCallback(
     async (file: File) => {
@@ -207,13 +298,19 @@ export default function App() {
         setCalendarDataUrl(dataUrl);
         setCalendarName(file.name);
         setIsCustomCalendar(true);
-        setConfig((prev) => ({
-          ...prev,
-          calNaturalAspect: aspect,
-          calHCm: prev.calKeepAspect
-            ? Number((prev.calWCm / aspect).toFixed(4))
-            : prev.calHCm,
-        }));
+        setConfigsByMode((prevAll) => {
+          const cur = prevAll['3x4_cal'];
+          return {
+            ...prevAll,
+            '3x4_cal': {
+              ...cur,
+              calNaturalAspect: aspect,
+              calHCm: cur.calKeepAspect
+                ? Number((cur.calWCm / aspect).toFixed(4))
+                : cur.calHCm,
+            },
+          };
+        });
 
         try {
           localStorage.setItem(STORAGE_KEYS.CALENDAR_DATA_URL, dataUrl);
@@ -242,14 +339,20 @@ export default function App() {
     if (defaultCalendarImg) {
       const aspect = defaultCalendarImg.naturalWidth / defaultCalendarImg.naturalHeight;
       setCalendarImg(defaultCalendarImg);
-      setConfig((prev) => ({
-        ...prev,
-        calNaturalAspect: aspect,
-        calWCm: SVG_DEFAULT_CONFIG.calWCm,
-        calHCm: prev.calKeepAspect
-          ? Number((SVG_DEFAULT_CONFIG.calWCm / aspect).toFixed(4))
-          : SVG_DEFAULT_CONFIG.calHCm,
-      }));
+      setConfigsByMode((prevAll) => {
+        const cur = prevAll['3x4_cal'];
+        return {
+          ...prevAll,
+          '3x4_cal': {
+            ...cur,
+            calNaturalAspect: aspect,
+            calWCm: SVG_DEFAULT_CONFIG.calWCm,
+            calHCm: cur.calKeepAspect
+              ? Number((SVG_DEFAULT_CONFIG.calWCm / aspect).toFixed(4))
+              : SVG_DEFAULT_CONFIG.calHCm,
+          },
+        };
+      });
     } else {
       setCalendarImg(createDefaultCalendar2027Canvas());
       loadImageFromUrl(DEFAULT_CALENDAR_ASSET_URL)
@@ -258,11 +361,14 @@ export default function App() {
           setCalendarImg(img);
         })
         .catch(() => {});
-      setConfig((prev) => ({
-        ...prev,
-        calNaturalAspect: SVG_DEFAULT_CONFIG.calNaturalAspect,
-        calWCm: SVG_DEFAULT_CONFIG.calWCm,
-        calHCm: SVG_DEFAULT_CONFIG.calHCm,
+      setConfigsByMode((prevAll) => ({
+        ...prevAll,
+        '3x4_cal': {
+          ...prevAll['3x4_cal'],
+          calNaturalAspect: SVG_DEFAULT_CONFIG.calNaturalAspect,
+          calWCm: SVG_DEFAULT_CONFIG.calWCm,
+          calHCm: SVG_DEFAULT_CONFIG.calHCm,
+        },
       }));
     }
 
@@ -274,35 +380,50 @@ export default function App() {
 
   const handleSavePreset = useCallback(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.PRESET_CONFIG, JSON.stringify(config));
-      showToast('Configuração atual salva como padrão.');
+      localStorage.setItem(STORAGE_KEYS.presetForMode(mode), JSON.stringify(config));
+      const item = EDITOR_MODES.find((m) => m.id === mode);
+      showToast(`Padrão salvo para o modo ${item?.shortLabel || mode}.`);
     } catch {
       showToast('Não foi possível salvar a configuração no navegador.');
     }
-  }, [config, showToast]);
+  }, [config, mode, showToast]);
 
   const handleRestoreSvgDefaults = useCallback(() => {
-    setConfig((prev) => ({
-      ...SVG_DEFAULT_CONFIG,
-      orientation: prev.orientation,
-      calNaturalAspect: isCustomCalendar
-        ? prev.calNaturalAspect
-        : defaultCalendarImg
-          ? defaultCalendarImg.naturalWidth / defaultCalendarImg.naturalHeight
-          : SVG_DEFAULT_CONFIG.calNaturalAspect,
-    }));
-    showToast('Coordenadas originais do modelo 3x4.svg restauradas.');
-  }, [defaultCalendarImg, isCustomCalendar, showToast]);
+    const base = getDefaultConfigForMode(mode);
+    setConfigsByMode((prevAll) => {
+      const cur = prevAll[mode];
+      return {
+        ...prevAll,
+        [mode]: {
+          ...base,
+          orientation: cur.orientation,
+          polaroidCaption: mode === 'polaroid' ? cur.polaroidCaption : base.polaroidCaption,
+          calNaturalAspect:
+            mode === '3x4_cal'
+              ? isCustomCalendar
+                ? cur.calNaturalAspect
+                : defaultCalendarImg
+                  ? defaultCalendarImg.naturalWidth / defaultCalendarImg.naturalHeight
+                  : SVG_DEFAULT_CONFIG.calNaturalAspect
+              : base.calNaturalAspect,
+        },
+      };
+    });
+    const spec = getModeGridSpec(mode);
+    showToast(`Coordenadas originais do SVG (${spec.labelShort}) restauradas.`);
+  }, [defaultCalendarImg, isCustomCalendar, mode, showToast]);
 
   const handleExportJpeg = useCallback(() => {
     const result = exportSheetAsJpeg({
+      mode,
       config,
       photoImg,
+      polaroidCroppedImg: polaroidCroppedCanvas,
       calendarImg,
     });
     setLastExport(result);
     showToast(`Exportado: ${result.filename}`);
-  }, [config, photoImg, calendarImg, showToast]);
+  }, [mode, config, photoImg, polaroidCroppedCanvas, calendarImg, showToast]);
 
   const handleDownloadOfflineHtml = useCallback(() => {
     const defaultCalUri = defaultCalendarImg
@@ -318,17 +439,18 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'lira-3x4-calendario-offline.html';
+    link.download = 'lira-lab-montagem-offline.html';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    showToast('Arquivo HTML único offline baixado com logo e 2027.png embutidos.');
+    showToast('Arquivo HTML único offline baixado com os 4 modos embutidos.');
   }, [calendarDataUrl, calendarImg, calendarName, defaultCalendarImg, showToast]);
 
-  // Global keyboard shortcuts: Ctrl+Enter and Ctrl+S
+  // Global keyboard shortcuts: Ctrl+Enter and Ctrl+S (disabled while crop modal is open)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isCropModalOpen) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
         handleExportJpeg();
@@ -336,11 +458,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleExportJpeg]);
+  }, [handleExportJpeg, isCropModalOpen]);
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0B0D10] text-zinc-100">
       <Header
+        mode={mode}
+        onSelectMode={handleSelectMode}
         orientation={config.orientation}
         onExportJpeg={handleExportJpeg}
         onDownloadOfflineHtml={handleDownloadOfflineHtml}
@@ -348,14 +472,19 @@ export default function App() {
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         <SidebarControls
+          mode={mode}
           config={config}
-          onChangeConfig={setConfig}
+          onChangeConfig={handleChangeConfig}
           photoName={photoName}
           photoPreviewUrl={photoPreviewUrl}
+          polaroidCroppedPreviewUrl={polaroidCroppedPreviewUrl}
           photoDimensions={photoDimensions}
           onSelectPhotoFile={handleSelectPhotoFile}
           onLoadSamplePhoto={handleLoadSamplePhoto}
           onClearPhoto={handleClearPhoto}
+          onOpenPolaroidCrop={() => {
+            if (photoImg) setIsCropModalOpen(true);
+          }}
           calendarName={calendarName}
           isCustomCalendar={isCustomCalendar}
           onSelectCalendarFile={handleSelectCalendarFile}
@@ -365,15 +494,28 @@ export default function App() {
         />
 
         <PreviewCanvas
+          mode={mode}
           config={config}
-          onChangeConfig={setConfig}
+          onChangeConfig={handleChangeConfig}
           photoImg={photoImg}
+          polaroidCroppedImg={polaroidCroppedCanvas}
           calendarImg={calendarImg}
           onSelectPhotoFile={handleSelectPhotoFile}
+          onOpenPolaroidCrop={() => {
+            if (photoImg) setIsCropModalOpen(true);
+          }}
           onExportJpeg={handleExportJpeg}
           lastExport={lastExport}
         />
       </div>
+
+      <PolaroidCropModal
+        isOpen={isCropModalOpen}
+        sourceImg={photoImg}
+        fileName={photoName}
+        onCancel={() => setIsCropModalOpen(false)}
+        onConfirm={handleConfirmPolaroidCrop}
+      />
 
       {toastMessage && (
         <div

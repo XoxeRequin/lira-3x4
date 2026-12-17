@@ -1,11 +1,12 @@
 import {
+  EditorMode,
+  getModeGridSpec,
+  getSheetDimensions,
   LayoutConfig,
-  PHOTO_3X4_H,
-  PHOTO_3X4_W,
   PPCM,
   PPMM,
-  SHEET_PORTRAIT_H,
-  SHEET_PORTRAIT_W,
+  SHEET_POLAROID_H,
+  SHEET_POLAROID_W,
 } from '../types/layout';
 
 export interface PixelRect {
@@ -22,20 +23,39 @@ export interface ComputedSheetGeometry {
   miniBorderPx: number;
 }
 
-export function computeSheetGeometry(config: LayoutConfig): ComputedSheetGeometry {
-  const startX = 87 + Math.round(config.gridOffsetXMm * PPMM);
-  const startY = 91 + Math.round(config.gridOffsetYMm * PPMM);
+export function computeSheetGeometry(
+  config: LayoutConfig,
+  mode: EditorMode = '3x4_cal'
+): ComputedSheetGeometry {
+  if (mode === 'polaroid') {
+    const sizePx = Math.max(
+      300,
+      Math.min(SHEET_POLAROID_W, Math.round(config.polaroidPhotoSizeCm * PPCM))
+    );
+    const x = Math.round((SHEET_POLAROID_W - sizePx) / 2);
+    const y = Math.round((SHEET_POLAROID_H - sizePx) / 2);
+    return {
+      photoRects: [{ x, y, w: sizePx, h: sizePx }],
+      calendarRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniBorderPx: 0,
+    };
+  }
+
+  const spec = getModeGridSpec(mode);
+  const startX = spec.baseX + Math.round(config.gridOffsetXMm * PPMM);
+  const startY = spec.baseY + Math.round(config.gridOffsetYMm * PPMM);
   const gapX = Math.round(config.gridGapHMm * PPMM);
   const gapY = Math.round(config.gridGapVMm * PPMM);
 
   const photoRects: PixelRect[] = [];
-  for (let row = 0; row < 2; row++) {
-    for (let col = 0; col < 3; col++) {
+  for (let row = 0; row < spec.rows; row++) {
+    for (let col = 0; col < spec.cols; col++) {
       photoRects.push({
-        x: startX + col * (PHOTO_3X4_W + gapX),
-        y: startY + row * (PHOTO_3X4_H + gapY),
-        w: PHOTO_3X4_W,
-        h: PHOTO_3X4_H,
+        x: startX + col * (spec.photoW + gapX),
+        y: startY + row * (spec.photoH + gapY),
+        w: spec.photoW,
+        h: spec.photoH,
       });
     }
   }
@@ -66,7 +86,7 @@ export function computeSheetGeometry(config: LayoutConfig): ComputedSheetGeometr
 
 /**
  * Draws an image into target rect using centered cover-fit (aspect-fill)
- * so pre-cropped 3x4 photos fill the exact 900x1200 or 676x901 box without distortion.
+ * so pre-cropped photos fill the exact target box without distortion.
  */
 function drawImageCover(
   ctx: CanvasRenderingContext2D,
@@ -101,6 +121,31 @@ function drawImageCover(
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+/**
+ * Draws an image centered inside target rect with white padding (#FFFFFF)
+ * when no manual 1:1 crop has been applied yet in Polaroid mode.
+ */
+function drawImageContainWhite(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  if (!srcW || !srcH || dw <= 0 || dh <= 0) return;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(dx, dy, dw, dh);
+  const scale = Math.min(dw / srcW, dh / srcH);
+  const w = srcW * scale;
+  const h = srcH * scale;
+  ctx.drawImage(img, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
+  ctx.restore();
+}
+
 function getSourceDimensions(img: CanvasImageSource): { w: number; h: number } {
   if (img instanceof HTMLImageElement) {
     return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
@@ -114,9 +159,138 @@ function getSourceDimensions(img: CanvasImageSource): { w: number; h: number } {
   return { w: 0, h: 0 };
 }
 
+function splitGraphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const SegmenterCtor = (
+      Intl as unknown as {
+        Segmenter: new (
+          locale: string,
+          opts: { granularity: 'grapheme' }
+        ) => { segment: (input: string) => Iterable<{ segment: string }> };
+      }
+    ).Segmenter;
+    const seg = new SegmenterCtor('pt-BR', { granularity: 'grapheme' });
+    return Array.from(seg.segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/(\s+)/);
+    let current = '';
+
+    for (const token of words) {
+      const candidate = current + token;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else if (current.trim().length > 0) {
+        lines.push(current.trimEnd());
+        const trimmed = token.trimStart();
+        if (ctx.measureText(trimmed).width <= maxWidth) {
+          current = trimmed;
+        } else {
+          // Break single very long word by grapheme clusters (emoji-safe)
+          let chunk = '';
+          for (const g of splitGraphemes(trimmed)) {
+            if (ctx.measureText(chunk + g).width <= maxWidth) {
+              chunk += g;
+            } else {
+              if (chunk) lines.push(chunk);
+              chunk = g;
+            }
+          }
+          current = chunk;
+        }
+      } else {
+        let chunk = '';
+        for (const g of splitGraphemes(token)) {
+          if (ctx.measureText(chunk + g).width <= maxWidth) {
+            chunk += g;
+          } else {
+            if (chunk) lines.push(chunk);
+            chunk = g;
+          }
+        }
+        current = chunk;
+      }
+    }
+
+    if (current.length > 0) {
+      lines.push(current.trimEnd());
+    }
+  }
+
+  return lines;
+}
+
+function drawPolaroidCaption(
+  ctx: CanvasRenderingContext2D,
+  config: LayoutConfig,
+  photoRect: PixelRect,
+  isExport: boolean
+) {
+  const caption = config.polaroidCaption;
+  const bandTop = photoRect.y + photoRect.h;
+  const bandHeight = Math.max(240, SHEET_POLAROID_H - bandTop);
+  const centerX = photoRect.x + photoRect.w / 2;
+  const offsetYPx = Math.round(config.polaroidCaptionOffsetYMm * PPMM);
+  const centerY = bandTop + bandHeight / 2 + offsetYPx;
+
+  if (!caption.trim()) {
+    if (!isExport) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.45)';
+      ctx.font = '500 54px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Legenda Polaroid (opcional · aceita emojis)', centerX, centerY);
+      ctx.restore();
+    }
+    return;
+  }
+
+  const fontPx = Math.round(Math.max(45, config.polaroidFontSizeMm * PPMM));
+  const weight = config.polaroidFont === 'Caveat' ? 500 : 400;
+  const fontFamily = `"${config.polaroidFont}", "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+
+  ctx.save();
+  ctx.font = `${weight} ${fontPx}px ${fontFamily}`;
+  ctx.fillStyle = config.polaroidTextColor || '#18181B';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const maxTextWidth = Math.max(900, Math.min(SHEET_POLAROID_W - 240, photoRect.w + 160));
+  const lines = wrapTextLines(ctx, caption, maxTextWidth);
+  const lineHeight = fontPx * 1.24;
+  const totalHeight = lines.length * lineHeight;
+  const firstLineY = centerY - totalHeight / 2 + lineHeight / 2;
+
+  lines.forEach((line, idx) => {
+    if (line.length > 0) {
+      ctx.fillText(line, centerX, firstLineY + idx * lineHeight);
+    }
+  });
+
+  ctx.restore();
+}
+
 export interface RenderOptions {
+  mode: EditorMode;
   config: LayoutConfig;
   photoImg: CanvasImageSource | null;
+  polaroidCroppedImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
   isExport: boolean;
   isDraggingMini?: boolean;
@@ -127,11 +301,25 @@ export function renderSheetToCanvas(
   canvas: HTMLCanvasElement,
   options: RenderOptions
 ): void {
-  const { config, photoImg, calendarImg, isExport, isDraggingMini, isHoveringMini } = options;
-  const isLandscape = config.orientation === 'landscape';
+  const {
+    mode,
+    config,
+    photoImg,
+    polaroidCroppedImg,
+    calendarImg,
+    isExport,
+    isDraggingMini,
+    isHoveringMini,
+  } = options;
 
-  const targetW = isLandscape ? SHEET_PORTRAIT_H : SHEET_PORTRAIT_W;
-  const targetH = isLandscape ? SHEET_PORTRAIT_W : SHEET_PORTRAIT_H;
+  const isLandscape = config.orientation === 'landscape';
+  const isPolaroid = mode === 'polaroid';
+  const hasCalendar = mode === '3x4_cal';
+  const spec = getModeGridSpec(mode);
+  const dims = getSheetDimensions(mode, config.orientation);
+
+  const targetW = dims.w;
+  const targetH = dims.h;
 
   if (canvas.width !== targetW) canvas.width = targetW;
   if (canvas.height !== targetH) canvas.height = targetH;
@@ -147,21 +335,26 @@ export function renderSheetToCanvas(
   ctx.fillStyle = config.sheetBgColor || '#FFFFFF';
   ctx.fillRect(0, 0, targetW, targetH);
 
-  // Rotate coordinate space if Landscape (15x10 cm @ 300 ppcm)
+  // Rotate coordinate space if Landscape
   if (isLandscape) {
     ctx.translate(0, targetH);
     ctx.rotate(-Math.PI / 2);
   }
 
-  const geom = computeSheetGeometry(config);
+  const geom = computeSheetGeometry(config, mode);
 
-  // 2. Top 6 Photos (3x4 cm = 900x1200 px)
+  // 2. Photo grid (or single square photo for Polaroid 9x12)
   geom.photoRects.forEach((rect, idx) => {
-    if (photoImg) {
-      const { w, h } = getSourceDimensions(photoImg);
-      drawImageCover(ctx, photoImg, w, h, rect.x, rect.y, rect.w, rect.h);
+    const activePolaroidImg = isPolaroid ? polaroidCroppedImg || photoImg : photoImg;
+
+    if (activePolaroidImg) {
+      const { w, h } = getSourceDimensions(activePolaroidImg);
+      if (isPolaroid && !polaroidCroppedImg) {
+        drawImageContainWhite(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
+      } else {
+        drawImageCover(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
+      }
     } else if (!isExport) {
-      // Preview-only clean placeholder frame
       ctx.save();
       ctx.fillStyle = '#F3F4F6';
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
@@ -172,19 +365,32 @@ export function renderSheetToCanvas(
       ctx.setLineDash([]);
 
       ctx.fillStyle = '#64748B';
-      ctx.font = '600 54px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '600 58px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`Foto 3×4 #${idx + 1}`, rect.x + rect.w / 2, rect.y + rect.h / 2 - 36);
+      ctx.fillText(
+        isPolaroid ? 'Foto Polaroid 1:1' : `Foto ${spec.labelShort} #${idx + 1}`,
+        rect.x + rect.w / 2,
+        rect.y + rect.h / 2 - 38
+      );
 
       ctx.fillStyle = '#94A3B8';
-      ctx.font = '500 34px "JetBrains Mono", monospace';
-      ctx.fillText('900 × 1200 px', rect.x + rect.w / 2, rect.y + rect.h / 2 + 28);
+      ctx.font = '500 36px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `${rect.w} × ${rect.h} px`,
+        rect.x + rect.w / 2,
+        rect.y + rect.h / 2 + 30
+      );
       ctx.restore();
     }
   });
 
-  // 3. Cut lines around the 6 photos
+  // 3. Polaroid Caption (only in 'polaroid' mode)
+  if (isPolaroid && geom.photoRects[0]) {
+    drawPolaroidCaption(ctx, config, geom.photoRects[0], isExport);
+  }
+
+  // 4. Cut / frame lines around the photos
   const shouldDrawCutLines =
     config.cutLinesMode === 'both' || (!isExport && config.cutLinesMode === 'preview');
 
@@ -198,95 +404,93 @@ export function renderSheetToCanvas(
     ctx.restore();
   }
 
-  // 4. Pocket Calendar (2027.jpg)
-  const cal = geom.calendarRect;
-  if (calendarImg) {
-    const { w, h } = getSourceDimensions(calendarImg);
-    if (w && h) {
-      ctx.drawImage(calendarImg, cal.x, cal.y, cal.w, cal.h);
-    }
-  } else if (!isExport) {
-    // Preview-only empty calendar hint
-    ctx.save();
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillRect(cal.x, cal.y, cal.w, cal.h);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 4;
-    ctx.setLineDash([20, 16]);
-    ctx.strokeRect(cal.x + 2, cal.y + 2, cal.w - 4, cal.h - 4);
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#64748B';
-    ctx.font = '600 56px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Área do Calendário de Bolso (2027)', cal.x + cal.w / 2, cal.y + cal.h / 2 - 36);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = '500 36px "JetBrains Mono", monospace';
-    ctx.fillText('2842 × 1895 px · 9,47 × 6,32 cm', cal.x + cal.w / 2, cal.y + cal.h / 2 + 34);
-    ctx.restore();
-  }
-
-  // 5. Mini 3x4 Photo ON TOP of Calendar
-  if (config.showMiniPhoto) {
-    const mini = geom.miniPhotoRect;
-    const border = geom.miniBorderPx;
-
-    if (border > 0 && (photoImg || !isExport)) {
-      ctx.save();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(
-        mini.x - border,
-        mini.y - border,
-        mini.w + border * 2,
-        mini.h + border * 2
-      );
-      ctx.restore();
-    }
-
-    if (photoImg) {
-      const { w, h } = getSourceDimensions(photoImg);
-      drawImageCover(ctx, photoImg, w, h, mini.x, mini.y, mini.w, mini.h);
+  // 5. Pocket Calendar & Mini-Photo (only in '3x4_cal' mode)
+  if (hasCalendar) {
+    const cal = geom.calendarRect;
+    if (calendarImg) {
+      const { w, h } = getSourceDimensions(calendarImg);
+      if (w && h) {
+        ctx.drawImage(calendarImg, cal.x, cal.y, cal.w, cal.h);
+      }
     } else if (!isExport) {
       ctx.save();
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
-      ctx.fillRect(mini.x, mini.y, mini.w, mini.h);
-      ctx.strokeStyle = '#64748B';
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(cal.x, cal.y, cal.w, cal.h);
+      ctx.strokeStyle = '#CBD5E1';
       ctx.lineWidth = 4;
-      ctx.setLineDash([14, 10]);
-      ctx.strokeRect(mini.x + 2, mini.y + 2, mini.w - 4, mini.h - 4);
+      ctx.setLineDash([20, 16]);
+      ctx.strokeRect(cal.x + 2, cal.y + 2, cal.w - 4, cal.h - 4);
       ctx.setLineDash([]);
-
-      ctx.fillStyle = '#334155';
-      ctx.font = '600 40px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 56px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('Mini 3×4', mini.x + mini.w / 2, mini.y + mini.h / 2 - 22);
-      ctx.fillStyle = '#64748B';
-      ctx.font = '500 28px "JetBrains Mono", monospace';
-      ctx.fillText(`${mini.w}×${mini.h}`, mini.x + mini.w / 2, mini.y + mini.h / 2 + 26);
+      ctx.fillText('Área do Calendário de Bolso (2027)', cal.x + cal.w / 2, cal.y + cal.h / 2 - 36);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '500 36px "JetBrains Mono", monospace';
+      ctx.fillText('2842 × 1895 px · 9,47 × 6,32 cm', cal.x + cal.w / 2, cal.y + cal.h / 2 + 34);
       ctx.restore();
     }
 
-    // Preview-only interactive drag highlight around mini-photo
-    if (!isExport && (isDraggingMini || isHoveringMini)) {
-      ctx.save();
-      ctx.strokeStyle = '#F59E0B';
-      ctx.lineWidth = 8;
-      ctx.strokeRect(mini.x - border, mini.y - border, mini.w + border * 2, mini.h + border * 2);
+    if (config.showMiniPhoto) {
+      const mini = geom.miniPhotoRect;
+      const border = geom.miniBorderPx;
 
-      // Corner handle dots (preview only)
-      const handleSize = 24;
-      ctx.fillStyle = '#F59E0B';
-      const corners = [
-        [mini.x - border, mini.y - border],
-        [mini.x + mini.w + border, mini.y - border],
-        [mini.x - border, mini.y + mini.h + border],
-        [mini.x + mini.w + border, mini.y + mini.h + border],
-      ];
-      corners.forEach(([cx, cy]) => {
-        ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
-      });
-      ctx.restore();
+      if (border > 0 && (photoImg || !isExport)) {
+        ctx.save();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(
+          mini.x - border,
+          mini.y - border,
+          mini.w + border * 2,
+          mini.h + border * 2
+        );
+        ctx.restore();
+      }
+
+      if (photoImg) {
+        const { w, h } = getSourceDimensions(photoImg);
+        drawImageCover(ctx, photoImg, w, h, mini.x, mini.y, mini.w, mini.h);
+      } else if (!isExport) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+        ctx.fillRect(mini.x, mini.y, mini.w, mini.h);
+        ctx.strokeStyle = '#64748B';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([14, 10]);
+        ctx.strokeRect(mini.x + 2, mini.y + 2, mini.w - 4, mini.h - 4);
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 40px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Mini 3×4', mini.x + mini.w / 2, mini.y + mini.h / 2 - 22);
+        ctx.fillStyle = '#64748B';
+        ctx.font = '500 28px "JetBrains Mono", monospace';
+        ctx.fillText(`${mini.w}×${mini.h}`, mini.x + mini.w / 2, mini.y + mini.h / 2 + 26);
+        ctx.restore();
+      }
+
+      if (!isExport && (isDraggingMini || isHoveringMini)) {
+        ctx.save();
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(mini.x - border, mini.y - border, mini.w + border * 2, mini.h + border * 2);
+
+        const handleSize = 24;
+        ctx.fillStyle = '#F59E0B';
+        const corners = [
+          [mini.x - border, mini.y - border],
+          [mini.x + mini.w + border, mini.y - border],
+          [mini.x - border, mini.y + mini.h + border],
+          [mini.x + mini.w + border, mini.y + mini.h + border],
+        ];
+        corners.forEach(([cx, cy]) => {
+          ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
+        });
+        ctx.restore();
+      }
     }
   }
 
@@ -295,8 +499,7 @@ export function renderSheetToCanvas(
 
 /**
  * Generates an accurate built-in 2027 pocket calendar (2842 x 1895 px @ 300 ppcm)
- * with the reserved right-hand mini-photo box at the exact SVG position,
- * so the app works immediately even before uploading 2027.jpg.
+ * as immediate synchronous fallback while 2027.png loads.
  */
 export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
   const calW = 2842;
@@ -307,16 +510,13 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
-  // Clean classic photo-lab pocket calendar background
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, calW, calH);
 
-  // Subtle decorative border
   ctx.strokeStyle = '#1E293B';
   ctx.lineWidth = 10;
   ctx.strokeRect(18, 18, calW - 36, calH - 36);
 
-  // Top header band
   ctx.fillStyle = '#0F172A';
   ctx.fillRect(28, 28, calW - 56, 210);
 
@@ -332,10 +532,9 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
   ctx.font = '400 30px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('Carregue seu arquivo 2027.jpg na barra lateral para substituir esta arte', 380, 174);
 
-  // 12 months grid on the left side (leaving right area free for mini-photo)
   const months = [
-    { name: 'JANEIRO', days: 31, start: 5 },   // Jan 1 2027 = Fri (5)
-    { name: 'FEVEREIRO', days: 28, start: 1 }, // Feb 1 2027 = Mon (1)
+    { name: 'JANEIRO', days: 31, start: 5 },
+    { name: 'FEVEREIRO', days: 28, start: 1 },
     { name: 'MARÇO', days: 31, start: 1 },
     { name: 'ABRIL', days: 30, start: 4 },
     { name: 'MAIO', days: 31, start: 6 },
@@ -360,7 +559,6 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
     const mx = gridLeft + col * cellW;
     const my = gridTop + row * cellH;
 
-    // Month title bar
     ctx.fillStyle = '#1E293B';
     ctx.fillRect(mx, my, cellW - 28, 52);
     ctx.fillStyle = '#FFFFFF';
@@ -369,7 +567,6 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
     ctx.textBaseline = 'middle';
     ctx.fillText(m.name, mx + 14, my + 27);
 
-    // Weekday headers
     const week = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
     const colStep = (cellW - 28) / 7;
     ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
@@ -379,7 +576,6 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
       ctx.fillText(wd, mx + colStep * wi + colStep / 2, my + 84);
     });
 
-    // Days
     ctx.font = '500 26px "JetBrains Mono", monospace';
     for (let d = 1; d <= m.days; d++) {
       const slot = m.start + d - 1;
@@ -392,8 +588,6 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
     }
   });
 
-  // Right-side reserved mini-photo area matching SVG relative coords:
-  // Calendar starts at (87, 2509), Mini-photo starts at (2171, 2833) => local (2084, 324), size 676x901
   const miniLocalX = 2171 - 87;
   const miniLocalY = 2833 - 2509;
   const miniW = 676;
@@ -419,32 +613,38 @@ export function createDefaultCalendar2027Canvas(): HTMLCanvasElement {
 }
 
 /**
- * Generates a clean 900x1200 studio sample portrait canvas so operators
- * can test alignment immediately without external URLs.
+ * Generates a studio sample portrait canvas sized for the active mode
+ * so operators can test alignment immediately without external URLs.
  */
-export function createSamplePortraitCanvas(): HTMLCanvasElement {
-  const w = 900;
-  const h = 1200;
+export function createSamplePortraitCanvas(mode: EditorMode = '3x4_cal'): HTMLCanvasElement {
+  const spec = getModeGridSpec(mode);
+  const w = spec.photoW;
+  const h = spec.photoH;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
-  // Classic 3x4 studio light gray backdrop
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.42, 80, w * 0.5, h * 0.5, 760);
+  const scale = w / 900;
+  const grad = ctx.createRadialGradient(
+    w * 0.5,
+    h * 0.42,
+    80 * scale,
+    w * 0.5,
+    h * 0.5,
+    Math.max(w, h) * 0.68
+  );
   grad.addColorStop(0, '#F8FAFC');
   grad.addColorStop(1, '#CBD5E1');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle silhouette for proportion / framing check
   ctx.fillStyle = '#334155';
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.98, 340, 290, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(w * 0.5, h * 0.98, 340 * scale, h * 0.25, 0, Math.PI, Math.PI * 2);
   ctx.fill();
 
-  // Shirt collar
   ctx.fillStyle = '#F8FAFC';
   ctx.beginPath();
   ctx.moveTo(w * 0.37, h * 0.72);
@@ -453,45 +653,52 @@ export function createSamplePortraitCanvas(): HTMLCanvasElement {
   ctx.closePath();
   ctx.fill();
 
-  // Neck
   ctx.fillStyle = '#E2A988';
   ctx.fillRect(w * 0.42, h * 0.6, w * 0.16, h * 0.16);
 
-  // Head
   ctx.fillStyle = '#F1C2A5';
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.44, 155, 200, 0, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.5, h * 0.44, 155 * scale, h * 0.17, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Hair
   ctx.fillStyle = '#1E293B';
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.31, 165, 110, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(w * 0.5, h * 0.31, 165 * scale, h * 0.095, 0, Math.PI, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(w * 0.5, h * 0.36, 158, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.arc(w * 0.5, h * 0.36, 158 * scale, Math.PI * 1.05, Math.PI * 1.95);
   ctx.fill();
 
-  // Subtle framing badge at bottom
   ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-  ctx.fillRect(0, h - 72, w, 72);
+  ctx.fillRect(0, h - 78 * scale, w, 78 * scale);
   ctx.fillStyle = '#F8FAFC';
-  ctx.font = '600 28px "JetBrains Mono", monospace';
+  ctx.font = `600 ${Math.round(28 * scale)}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TESTE 3×4 · 900 × 1200 px', w / 2, h - 36);
+  ctx.fillText(`TESTE ${spec.labelShort.toUpperCase()} · ${w} × ${h} px`, w / 2, h - 39 * scale);
 
   return c;
 }
 
-export function formatExportFilename(now = new Date()): string {
+export function formatExportFilename(
+  mode: EditorMode = '3x4_cal',
+  now = new Date()
+): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   const yyyy = now.getFullYear();
   const mm = pad(now.getMonth() + 1);
   const dd = pad(now.getDate());
   const hh = pad(now.getHours());
   const min = pad(now.getMinutes());
-  return `3x4_calendario_${yyyy}-${mm}-${dd}_${hh}-${min}.jpg`;
+  const prefix =
+    mode === '5x5'
+      ? '5x5_10x15'
+      : mode === '5x7'
+        ? '5x7_10x15'
+        : mode === 'polaroid'
+          ? 'polaroid_9x12'
+          : '3x4_calendario';
+  return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}.jpg`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -503,14 +710,18 @@ export function formatBytes(bytes: number): string {
 }
 
 export function exportSheetAsJpeg(options: {
+  mode: EditorMode;
   config: LayoutConfig;
   photoImg: CanvasImageSource | null;
+  polaroidCroppedImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
 }): { filename: string; bytes: number; width: number; height: number } {
   const offscreen = document.createElement('canvas');
   renderSheetToCanvas(offscreen, {
+    mode: options.mode,
     config: options.config,
     photoImg: options.photoImg,
+    polaroidCroppedImg: options.polaroidCroppedImg,
     calendarImg: options.calendarImg,
     isExport: true,
   });
@@ -526,7 +737,7 @@ export function exportSheetAsJpeg(options: {
 
   const blob = new Blob([bytes], { type: 'image/jpeg' });
   const blobUrl = URL.createObjectURL(blob);
-  const filename = formatExportFilename();
+  const filename = formatExportFilename(options.mode);
 
   const link = document.createElement('a');
   link.href = blobUrl;
@@ -546,36 +757,33 @@ export function exportSheetAsJpeg(options: {
 
 /**
  * Converts pointer coordinates on the displayed preview canvas
- * back into portrait sheet coordinates (0..3000 x 0..4500),
- * supporting both Portrait and Landscape orientations.
+ * back into portrait sheet coordinates, supporting both Portrait and Landscape.
  */
 export function clientToSheetCoords(
   clientX: number,
   clientY: number,
   canvasEl: HTMLCanvasElement,
-  orientation: 'portrait' | 'landscape'
+  orientation: 'portrait' | 'landscape',
+  mode: EditorMode = '3x4_cal'
 ): { x: number; y: number } {
   const rect = canvasEl.getBoundingClientRect();
   if (!rect.width || !rect.height) return { x: 0, y: 0 };
 
+  const dims = getSheetDimensions(mode, orientation);
   const normX = (clientX - rect.left) / rect.width;
   const normY = (clientY - rect.top) / rect.height;
 
   if (orientation === 'portrait') {
     return {
-      x: normX * SHEET_PORTRAIT_W,
-      y: normY * SHEET_PORTRAIT_H,
+      x: normX * dims.portraitW,
+      y: normY * dims.portraitH,
     };
   }
 
-  // Inverse of ctx.translate(0, 3000); ctx.rotate(-PI/2);
-  // Canvas display coords: cx in [0..4500], cy in [0..3000]
-  // Forward: cx = sheetY, cy = 3000 - sheetX
-  // Inverse: sheetX = 3000 - cy, sheetY = cx
-  const cx = normX * SHEET_PORTRAIT_H;
-  const cy = normY * SHEET_PORTRAIT_W;
+  const cx = normX * dims.portraitH;
+  const cy = normY * dims.portraitW;
   return {
-    x: SHEET_PORTRAIT_W - cy,
+    x: dims.portraitW - cy,
     y: cx,
   };
 }

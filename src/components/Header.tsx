@@ -1,42 +1,162 @@
-import React from 'react';
-import { Download, FileCode2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Download, FileCode2 } from 'lucide-react';
 import { LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
-import { Orientation, SHEET_PORTRAIT_H, SHEET_PORTRAIT_W } from '../types/layout';
+import {
+  EDITOR_MODES,
+  EditorMode,
+  getSheetDimensions,
+  Orientation,
+} from '../types/layout';
 
 interface HeaderProps {
+  mode: EditorMode;
+  onSelectMode: (mode: EditorMode) => void;
   orientation: Orientation;
   onExportJpeg: () => void;
   onDownloadOfflineHtml: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  mode,
+  onSelectMode,
   orientation,
   onExportJpeg,
   onDownloadOfflineHtml,
 }) => {
-  const isLandscape = orientation === 'landscape';
-  const dimPx = isLandscape
-    ? `${SHEET_PORTRAIT_H} × ${SHEET_PORTRAIT_W} px`
-    : `${SHEET_PORTRAIT_W} × ${SHEET_PORTRAIT_H} px`;
-  const dimCm = isLandscape ? '15 × 10 cm' : '10 × 15 cm';
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const dims = getSheetDimensions(mode, orientation);
+  const dimPx = `${dims.w} × ${dims.h} px`;
+  const dimCm = dims.cmLabel;
+  const activeMode = EDITOR_MODES.find((m) => m.id === mode) ?? EDITOR_MODES[0];
+
+  const openMenu = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setMenuOpen(true);
+  };
+
+  const scheduleClose = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      setMenuOpen(false);
+    }, 120);
+  };
+
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   return (
-    <header className="h-16 shrink-0 border-b border-[#232832] bg-[#101318] px-4 lg:px-6 flex items-center justify-between gap-4">
-      {/* Zone 1: Hardcoded Lira Fotografias Logo integrated cleanly into dark header */}
-      <div className="flex items-center shrink-0 min-w-0">
-        <div className="h-11 px-2.5 py-1 rounded-lg bg-[#161B23]/80 border border-white/8 flex items-center shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
+    <header className="h-16 shrink-0 border-b border-[#232832] bg-[#101318] px-4 lg:px-6 flex items-center justify-between gap-4 relative z-30">
+      {/* Zone 1: Hardcoded Lira Fotografias Logo + Hover/Click Mode Dropdown */}
+      <div className="flex items-center gap-3 shrink-0 min-w-0">
+        <div className="h-11 px-2.5 py-1 rounded-lg bg-[#161B23]/80 border border-white/8 flex items-center shadow-[0_2px_10px_rgba(0,0,0,0.45)] shrink-0">
           <img
             src={LIRA_LOGO_DATA_URI}
             alt="Lira Fotografias"
             referrerPolicy="no-referrer"
-            className="h-8 w-auto max-w-[220px] object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]"
+            className="h-8 w-auto max-w-[200px] object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]"
           />
+        </div>
+
+        {/* Mode Selector Dropdown (opens on hover, click, or keyboard) */}
+        <div
+          ref={dropdownRef}
+          className="relative"
+          onMouseEnter={openMenu}
+          onMouseLeave={scheduleClose}
+        >
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+              menuOpen
+                ? 'bg-[#1D222C] border-amber-500/60 text-zinc-100'
+                : 'bg-[#161B23] hover:bg-[#1D222C] border-[#2A303D] text-zinc-200'
+            }`}
+          >
+            <span className="text-amber-400">Modo:</span>
+            <span>{activeMode.label}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 ${
+                menuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              aria-label="Selecionar modo de montagem"
+              className="absolute left-0 top-full pt-1.5 w-76 z-50"
+            >
+              <div className="rounded-lg bg-[#141820] border border-[#2C3340] shadow-[0_18px_45px_rgba(0,0,0,0.75)] py-1.5">
+                {EDITOR_MODES.map((item) => {
+                  const selected = item.id === mode;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        onSelectMode(item.id);
+                        setMenuOpen(false);
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left flex items-start justify-between gap-2.5 transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-amber-500/12 text-zinc-100'
+                          : 'text-zinc-200 hover:bg-[#1C212C]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold flex items-center gap-2">
+                          <span className={selected ? 'text-amber-300' : 'text-zinc-100'}>
+                            {item.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                          {item.description}
+                        </p>
+                      </div>
+                      {selected && (
+                        <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Zone 2: Clean unboxed spec summary */}
-      <div className="hidden md:flex items-center gap-2.5 text-xs text-zinc-400 font-mono tabular-nums whitespace-nowrap">
-        <span className="text-zinc-200 font-medium">3×4 + Calendário</span>
+      <div className="hidden xl:flex items-center gap-2.5 text-xs text-zinc-400 font-mono tabular-nums whitespace-nowrap">
+        <span className="text-zinc-200 font-medium">{activeMode.shortLabel}</span>
         <span aria-hidden="true">·</span>
         <span>{dimCm}</span>
         <span aria-hidden="true">·</span>
