@@ -26,7 +26,7 @@ export const SVG_VIEWBOX_H = 425.2;
 export const POLAROID_SVG_VIEWBOX_W = 255.12; // 9.00 cm in pt
 export const POLAROID_SVG_VIEWBOX_H = 340.16; // 12.00 cm in pt
 
-export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_24946e14.png`;
+export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_f53459db.png`;
 
 export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid';
 
