@@ -25,7 +25,7 @@ export function buildStandaloneOfflineHtml(options: {
 <link rel="apple-touch-icon" href="${FAVICON_DATA_URI}" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Indie+Flower&family=Noto+Color+Emoji&family=Patrick+Hand&family=Shadows+Into+Light&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Architects+Daughter&family=Bad+Script&family=Caveat:wght@500;700&family=Covered+By+Your+Grace&family=Dancing+Script&family=Gloria+Hallelujah&family=Gochi+Hand&family=Homemade+Apple&family=Indie+Flower&family=Kalam&family=Noto+Color+Emoji&family=Pacifico&family=Patrick+Hand&family=Permanent+Marker&family=Reenie+Beanie&family=Satisfy&family=Shadows+Into+Light&display=swap" rel="stylesheet" />
 <title>Lira Lab — Montagem 3×4, 5×5, 5×7 e Polaroid (300 ppcm)</title>
 <style>
   :root {
@@ -139,6 +139,16 @@ export function buildStandaloneOfflineHtml(options: {
   .font-btn.active { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.55); color: #FDE68A; }
   .font-btn .fname { font-size: 16px; display: block; line-height: 1.2; }
   .font-btn .fhint { font-size: 10px; color: var(--muted); display: block; margin-top: 2px; }
+  .font-select, .font-custom-input {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid #282E3A;
+    border-radius: 7px; padding: 7px 9px; font-size: 12px; outline: none;
+  }
+  .font-select:focus, .font-custom-input:focus { border-color: var(--accent); }
+  .font-custom-row { display: flex; gap: 6px; align-items: center; }
+  .font-custom-row .font-custom-input { flex: 1; min-width: 0; }
+  .font-status { font-size: 11px; line-height: 1.3; display: none; }
+  .font-status.ok { display: block; color: #34D399; }
+  .font-status.err { display: block; color: #FB7185; }
   .swatch-row { display: flex; align-items: center; gap: 6px; }
   .swatch { width: 20px; height: 20px; border-radius: 4px; border: 1px solid #374050; cursor: pointer; }
   .swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -282,6 +292,35 @@ export function buildStandaloneOfflineHtml(options: {
               <button type="button" class="font-btn" data-font="Indie Flower"><span class="fname" style="font-family:'Indie Flower',sans-serif;">Indie Flower</span><span class="fhint">Leve e descontraída</span></button>
               <button type="button" class="font-btn" data-font="Shadows Into Light"><span class="fname" style="font-family:'Shadows Into Light',sans-serif;">Shadows Into Light</span><span class="fhint">Traço fino</span></button>
             </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Mais fontes estilo Polaroid</div>
+            <select class="font-select" id="polFontSelect">
+              <optgroup label="Atalhos rápidos">
+                <option value="Caveat">Caveat — Manuscrita clássica</option>
+                <option value="Patrick Hand">Patrick Hand — Caneta marcador</option>
+                <option value="Indie Flower">Indie Flower — Leve e descontraída</option>
+                <option value="Shadows Into Light">Shadows Into Light — Traço fino elegante</option>
+              </optgroup>
+              <optgroup label="Manuscritas, marcador e caligráficas">
+                <option value="Dancing Script">Dancing Script — Cursiva elegante</option>
+                <option value="Pacifico">Pacifico — Pincel retrô</option>
+                <option value="Kalam">Kalam — Caneta esferográfica</option>
+                <option value="Gloria Hallelujah">Gloria Hallelujah — Manuscrita divertida</option>
+                <option value="Homemade Apple">Homemade Apple — Letra corrida natural</option>
+                <option value="Architects Daughter">Architects Daughter — Traço técnico à mão</option>
+                <option value="Satisfy">Satisfy — Caligrafia fluida</option>
+                <option value="Gochi Hand">Gochi Hand — Marcador suave</option>
+                <option value="Reenie Beanie">Reenie Beanie — Caneta fina solta</option>
+                <option value="Covered By Your Grace">Covered By Your Grace — Caderno espontâneo</option>
+                <option value="Permanent Marker">Permanent Marker — Marcador grosso</option>
+                <option value="Bad Script">Bad Script — Manuscrita delicada</option>
+              </optgroup>
+            </select>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;">Nome exato no Google Fonts</div>
+            <div class="font-custom-row">
+              <input type="text" class="font-custom-input" id="inPolCustomFont" placeholder="Ex.: Courgette ou Rochester">
+              <button type="button" class="btn-sec" id="btnLoadPolFont" style="color:#FCD34D;">Carregar fonte</button>
+            </div>
+            <div class="font-status" id="polFontStatus"></div>
           </div>
           <div class="row">
             <div class="row-head"><span>Tamanho da fonte</span><div class="num-wrap"><input type="number" id="inPolFontMm" min="2.5" max="12" step="0.1"><span>mm</span></div></div>
@@ -882,6 +921,18 @@ export function buildStandaloneOfflineHtml(options: {
     }
     $('inPolTextColor').value = c.polaroidTextColor || '#18181B';
     document.querySelectorAll('#polFontGrid .font-btn').forEach(b => b.classList.toggle('active', b.dataset.font === c.polaroidFont));
+    const fontSel = $('polFontSelect');
+    const customOpt = fontSel.querySelector('option[data-custom="1"]');
+    if (customOpt) customOpt.remove();
+    const hasOpt = Array.from(fontSel.options).some(o => o.value === c.polaroidFont);
+    if (!hasOpt && c.polaroidFont) {
+      const opt = document.createElement('option');
+      opt.value = c.polaroidFont;
+      opt.textContent = c.polaroidFont + ' (Google Fonts)';
+      opt.dataset.custom = '1';
+      fontSel.appendChild(opt);
+    }
+    fontSel.value = c.polaroidFont;
     document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('active', b.dataset.col === (c.polaroidTextColor || '').toUpperCase()));
 
     $('chkCalAspect').checked = c.calKeepAspect;
@@ -924,14 +975,85 @@ export function buildStandaloneOfflineHtml(options: {
   bindPair('PolFontMm', 'polaroidFontSizeMm');
   bindPair('PolCapY', 'polaroidCaptionOffsetYMm');
 
+  const PRELOADED_GFONTS = new Set([
+    'caveat','patrick hand','indie flower','shadows into light','dancing script','pacifico',
+    'kalam','gloria hallelujah','homemade apple','architects daughter','satisfy','gochi hand',
+    'reenie beanie','covered by your grace','permanent marker','bad script'
+  ]);
+  async function loadGoogleFontDynamic(rawName) {
+    const name = String(rawName || '').trim().replace(/\\s+/g, ' ');
+    if (!name) return { ok: false, name: '' };
+    const key = name.toLowerCase();
+    if (!PRELOADED_GFONTS.has(key)) {
+      const existing = document.head.querySelector('link[data-dyn-gfont="' + key.replace(/"/g, '') + '"]');
+      if (!existing) {
+        const href = 'https://fonts.googleapis.com/css2?family=' + name.split(' ').map(encodeURIComponent).join('+') + '&display=swap';
+        const linkOk = await new Promise(resolve => {
+          const l = document.createElement('link');
+          l.rel = 'stylesheet';
+          l.href = href;
+          l.dataset.dynGfont = key.replace(/"/g, '');
+          const tm = setTimeout(() => resolve(true), 8000);
+          l.onload = () => { clearTimeout(tm); resolve(true); };
+          l.onerror = () => { clearTimeout(tm); l.remove(); resolve(false); };
+          document.head.appendChild(l);
+        });
+        if (!linkOk) return { ok: false, name };
+      }
+    }
+    if (document.fonts && document.fonts.load) {
+      try {
+        const wt = name === 'Caveat' ? 500 : 400;
+        const faces = await document.fonts.load(wt + ' 48px "' + name + '"', 'AaBbCc123');
+        await document.fonts.ready;
+        const ok = faces.length > 0 || document.fonts.check(wt + ' 48px "' + name + '"', 'AaBbCc123') || PRELOADED_GFONTS.has(key);
+        if (!ok) return { ok: false, name };
+      } catch (e) {
+        return { ok: false, name };
+      }
+    }
+    return { ok: true, name };
+  }
+
   $('txtPolCaption').oninput = e => { cfg().polaroidCaption = e.target.value; renderSheet(canvas, false); };
   document.querySelectorAll('#polFontGrid .font-btn').forEach(b => b.onclick = () => {
     cfg().polaroidFont = b.dataset.font;
-    if (document.fonts && document.fonts.load) {
-      document.fonts.load('48px "' + b.dataset.font + '"').then(() => syncUi()).catch(() => syncUi());
-    }
     syncUi();
+    loadGoogleFontDynamic(b.dataset.font).then(() => renderSheet(canvas, false));
   });
+  $('polFontSelect').onchange = e => {
+    const f = e.target.value;
+    cfg().polaroidFont = f;
+    syncUi();
+    loadGoogleFontDynamic(f).then(() => renderSheet(canvas, false));
+  };
+  async function handleCustomFontSubmit() {
+    const raw = $('inPolCustomFont').value.trim();
+    if (!raw) return;
+    const btn = $('btnLoadPolFont');
+    const st = $('polFontStatus');
+    btn.disabled = true;
+    btn.textContent = 'Carregando...';
+    st.className = 'font-status';
+    st.textContent = '';
+    const res = await loadGoogleFontDynamic(raw);
+    btn.disabled = false;
+    btn.textContent = 'Carregar fonte';
+    if (res.ok) {
+      cfg().polaroidFont = res.name;
+      $('inPolCustomFont').value = res.name;
+      st.className = 'font-status ok';
+      st.textContent = 'Fonte "' + res.name + '" carregada e aplicada.';
+      syncUi();
+    } else {
+      st.className = 'font-status err';
+      st.textContent = 'Não foi possível carregar "' + (res.name || raw) + '". Verifique o nome exato no Google Fonts.';
+    }
+  }
+  $('btnLoadPolFont').onclick = handleCustomFontSubmit;
+  $('inPolCustomFont').onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); handleCustomFontSubmit(); }
+  };
   document.querySelectorAll('.swatch').forEach(b => b.onclick = () => { cfg().polaroidTextColor = b.dataset.col; syncUi(); });
   $('inPolTextColor').oninput = e => { cfg().polaroidTextColor = e.target.value.toUpperCase(); syncUi(); };
 
@@ -1155,6 +1277,9 @@ export function buildStandaloneOfflineHtml(options: {
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => renderSheet(canvas, false));
+  }
+  if (configs.polaroid && configs.polaroid.polaroidFont && !PRELOADED_GFONTS.has(String(configs.polaroid.polaroidFont).toLowerCase())) {
+    loadGoogleFontDynamic(configs.polaroid.polaroidFont).then(() => renderSheet(canvas, false));
   }
 
   const savedCal = localStorage.getItem(KEYS.CAL) || INITIAL_CUSTOM_CAL_URI;

@@ -24,6 +24,7 @@ import {
   formatBytes,
   renderSheetToCanvas,
 } from '../utils/canvasRenderer';
+import { ensureGoogleFontLoaded } from '../utils/googleFonts';
 
 export interface LastExportInfo {
   filename: string;
@@ -79,13 +80,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const canvasW = dims.w;
   const canvasH = dims.h;
 
-  // Ensure Google Fonts trigger a canvas redraw as soon as loaded
+  // Ensure Google Fonts (preloaded or dynamic custom fonts) trigger a canvas redraw as soon as loaded
   useEffect(() => {
     if (!isPolaroid || typeof document === 'undefined' || !('fonts' in document)) return;
     let cancelled = false;
     const weight = config.polaroidFont === 'Caveat' ? 500 : 400;
-    document.fonts
-      .load(`${weight} 48px "${config.polaroidFont}"`)
+    ensureGoogleFontLoaded(config.polaroidFont, weight)
       .then(() => {
         if (!cancelled) setFontRevision((v) => v + 1);
       })

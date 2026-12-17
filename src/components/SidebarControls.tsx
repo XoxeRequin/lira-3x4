@@ -20,6 +20,8 @@ import {
   getSheetDimensions,
   LayoutConfig,
   Orientation,
+  POLAROID_ALL_PRELOADED_FONTS,
+  POLAROID_EXTRA_FONTS,
   POLAROID_FONTS,
   PolaroidFontFamily,
   PPCM,
@@ -27,6 +29,7 @@ import {
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
 } from '../types/layout';
+import { ensureGoogleFontLoaded } from '../utils/googleFonts';
 
 interface SidebarControlsProps {
   mode: EditorMode;
@@ -184,9 +187,44 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [calDragOver, setCalDragOver] = useState(false);
+  const [customFontInput, setCustomFontInput] = useState('');
+  const [isLoadingCustomFont, setIsLoadingCustomFont] = useState(false);
+  const [customFontStatus, setCustomFontStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const calInputRef = useRef<HTMLInputElement>(null);
+
+  const isCustomPolaroidFont = !POLAROID_ALL_PRELOADED_FONTS.some(
+    (f) => f.id.toLowerCase() === config.polaroidFont.toLowerCase()
+  );
+
+  const handleLoadCustomFont = async () => {
+    const raw = customFontInput.trim();
+    if (!raw || isLoadingCustomFont) return;
+    setIsLoadingCustomFont(true);
+    setCustomFontStatus(null);
+    const res = await ensureGoogleFontLoaded(raw, 400);
+    setIsLoadingCustomFont(false);
+    if (res.ok) {
+      onChangeConfig((prev) => ({
+        ...prev,
+        polaroidFont: res.fontName,
+      }));
+      setCustomFontInput(res.fontName);
+      setCustomFontStatus({
+        type: 'success',
+        text: `Fonte "${res.fontName}" carregada e aplicada.`,
+      });
+    } else {
+      setCustomFontStatus({
+        type: 'error',
+        text: `Não foi possível carregar "${res.fontName || raw}". Verifique o nome exato no Google Fonts.`,
+      });
+    }
+  };
 
   const toggle = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -535,7 +573,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           </div>
 
           {/* Font family selector */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <span className="text-xs font-medium text-zinc-300 block">
               Fonte manuscrita
             </span>
@@ -570,6 +608,98 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Curated handwritten & marker fonts dropdown */}
+            <div className="space-y-1">
+              <label
+                htmlFor="polaroid-font-select"
+                className="text-[11px] text-zinc-400 block"
+              >
+                Mais fontes estilo Polaroid
+              </label>
+              <select
+                id="polaroid-font-select"
+                value={config.polaroidFont}
+                onChange={(e) => {
+                  const nextFont = e.target.value;
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    polaroidFont: nextFont,
+                  }));
+                }}
+                className="w-full rounded-lg bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none cursor-pointer"
+              >
+                <optgroup label="Atalhos rápidos">
+                  {POLAROID_FONTS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label} — {f.hint}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Manuscritas, marcador e caligráficas">
+                  {POLAROID_EXTRA_FONTS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label} — {f.hint}
+                    </option>
+                  ))}
+                </optgroup>
+                {isCustomPolaroidFont && (
+                  <optgroup label="Fonte personalizada">
+                    <option value={config.polaroidFont}>
+                      {config.polaroidFont} (Google Fonts)
+                    </option>
+                  </optgroup>
+                )}
+              </select>
+            </div>
+
+            {/* Free-text Google Fonts loader */}
+            <div className="space-y-1">
+              <label
+                htmlFor="polaroid-custom-font-input"
+                className="text-[11px] text-zinc-400 block"
+              >
+                Nome exato no Google Fonts
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  id="polaroid-custom-font-input"
+                  type="text"
+                  value={customFontInput}
+                  onChange={(e) => {
+                    setCustomFontInput(e.target.value);
+                    if (customFontStatus) setCustomFontStatus(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleLoadCustomFont();
+                    }
+                  }}
+                  placeholder="Ex.: Courgette ou Rochester"
+                  className="flex-1 min-w-0 rounded-lg bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleLoadCustomFont()}
+                  disabled={isLoadingCustomFont || !customFontInput.trim()}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#1A1F28] hover:bg-[#232A36] disabled:opacity-50 disabled:cursor-not-allowed border border-[#2E3645] text-xs font-medium text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isLoadingCustomFont ? 'Carregando...' : 'Carregar fonte'}
+                </button>
+              </div>
+              {customFontStatus && (
+                <p
+                  className={`text-[11px] leading-snug ${
+                    customFontStatus.type === 'error'
+                      ? 'text-rose-400'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {customFontStatus.text}
+                </p>
+              )}
             </div>
           </div>
 

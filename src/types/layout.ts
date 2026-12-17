@@ -30,21 +30,39 @@ export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/ais
 
 export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid';
 
-export type PolaroidFontFamily =
-  | 'Caveat'
-  | 'Patrick Hand'
-  | 'Indie Flower'
-  | 'Shadows Into Light';
+export type PolaroidFontFamily = string;
 
-export const POLAROID_FONTS: {
-  id: PolaroidFontFamily;
+export interface PolaroidFontOption {
+  id: string;
   label: string;
   hint: string;
-}[] = [
+}
+
+export const POLAROID_FONTS: PolaroidFontOption[] = [
   { id: 'Caveat', label: 'Caveat', hint: 'Manuscrita clássica' },
   { id: 'Patrick Hand', label: 'Patrick Hand', hint: 'Caneta marcador' },
   { id: 'Indie Flower', label: 'Indie Flower', hint: 'Leve e descontraída' },
   { id: 'Shadows Into Light', label: 'Shadows Into Light', hint: 'Traço fino elegante' },
+];
+
+export const POLAROID_EXTRA_FONTS: PolaroidFontOption[] = [
+  { id: 'Dancing Script', label: 'Dancing Script', hint: 'Cursiva elegante' },
+  { id: 'Pacifico', label: 'Pacifico', hint: 'Pincel retrô' },
+  { id: 'Kalam', label: 'Kalam', hint: 'Caneta esferográfica' },
+  { id: 'Gloria Hallelujah', label: 'Gloria Hallelujah', hint: 'Manuscrita divertida' },
+  { id: 'Homemade Apple', label: 'Homemade Apple', hint: 'Letra corrida natural' },
+  { id: 'Architects Daughter', label: 'Architects Daughter', hint: 'Traço técnico à mão' },
+  { id: 'Satisfy', label: 'Satisfy', hint: 'Caligrafia fluida' },
+  { id: 'Gochi Hand', label: 'Gochi Hand', hint: 'Marcador suave' },
+  { id: 'Reenie Beanie', label: 'Reenie Beanie', hint: 'Caneta fina solta' },
+  { id: 'Covered By Your Grace', label: 'Covered By Your Grace', hint: 'Caderno espontâneo' },
+  { id: 'Permanent Marker', label: 'Permanent Marker', hint: 'Marcador grosso' },
+  { id: 'Bad Script', label: 'Bad Script', hint: 'Manuscrita delicada' },
+];
+
+export const POLAROID_ALL_PRELOADED_FONTS: PolaroidFontOption[] = [
+  ...POLAROID_FONTS,
+  ...POLAROID_EXTRA_FONTS,
 ];
 
 export const EDITOR_MODES: {
