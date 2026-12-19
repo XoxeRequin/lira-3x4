@@ -6,11 +6,13 @@ import {
   FolderArchive,
   Maximize2,
   Move,
+  Plus,
   RotateCw,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
+  ChaveiroBulkItem,
   EditorMode,
   getModeGridSpec,
   getSheetDimensions,
@@ -25,6 +27,7 @@ import {
 import {
   buildBulkItemLayoutConfig,
   clientToSheetCoords,
+  computeBolaNatalMetrics,
   computeSheetGeometry,
   formatBytes,
   renderSheetToCanvas,
@@ -40,6 +43,7 @@ export interface LastExportInfo {
 }
 
 interface PolaroidBulkCardProps {
+  mode: 'polaroid' | 'bola_natal';
   item: PolaroidBulkItem;
   index: number;
   baseConfig: LayoutConfig;
@@ -50,15 +54,20 @@ interface PolaroidBulkCardProps {
 }
 
 const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
-  ({ item, index, baseConfig, isSelected, onSelect, onOpenCrop, onRemove }) => {
+  ({ mode, item, index, baseConfig, isSelected, onSelect, onOpenCrop, onRemove }) => {
     const cardRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [fontRev, setFontRev] = useState(0);
 
-    const isLandscape = baseConfig.orientation === 'landscape';
-    const dims = getSheetDimensions('polaroid', baseConfig.orientation);
+    const isBolaNatal = mode === 'bola_natal';
+    const isLandscape = !isBolaNatal && baseConfig.orientation === 'landscape';
+    const dims = getSheetDimensions(mode, baseConfig.orientation);
+    const bolaMetrics = isBolaNatal
+      ? computeBolaNatalMetrics(baseConfig.bolaSizeCm, baseConfig.bolaGapCm)
+      : null;
 
     useEffect(() => {
+      if (isBolaNatal) return;
       let cancelled = false;
       const weight = item.font === 'Caveat' ? 500 : 400;
       ensureGoogleFontLoaded(item.font, weight)
@@ -69,14 +78,16 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
       return () => {
         cancelled = true;
       };
-    }, [item.font]);
+    }, [isBolaNatal, item.font]);
 
     useEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const mergedConfig = buildBulkItemLayoutConfig(baseConfig, item);
+      const mergedConfig = isBolaNatal
+        ? { ...baseConfig, orientation: 'portrait' as const }
+        : buildBulkItemLayoutConfig(baseConfig, item);
       renderSheetToCanvas(canvas, {
-        mode: 'polaroid',
+        mode,
         config: mergedConfig,
         photoImg: item.sourceImg,
         polaroidCropTransform: {
@@ -87,7 +98,7 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
         isExport: false,
         renderScale: 0.28,
       });
-    }, [baseConfig, item, fontRev]);
+    }, [mode, isBolaNatal, baseConfig, item, fontRev]);
 
     useEffect(() => {
       if (isSelected && cardRef.current) {
@@ -148,10 +159,12 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
           </button>
         </div>
 
-        {/* Scaled 300 ppcm Polaroid Preview Sheet */}
+        {/* Scaled 300 ppcm Sheet Preview */}
         <div
           className="relative w-full overflow-hidden rounded-md shadow-lg ring-1 ring-white/10 bg-white"
-          style={{ aspectRatio: isLandscape ? '4 / 3' : '3 / 4' }}
+          style={{
+            aspectRatio: isBolaNatal ? '2 / 3' : isLandscape ? '4 / 3' : '3 / 4',
+          }}
         >
           <canvas
             ref={canvasRef}
@@ -161,69 +174,114 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
           {baseConfig.guideOpacity > 0 && (
             <svg
               viewBox={
-                isLandscape
-                  ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
-                  : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
+                isBolaNatal
+                  ? `0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`
+                  : isLandscape
+                    ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
+                    : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
               }
               className="absolute inset-0 w-full h-full pointer-events-none"
               style={{ opacity: baseConfig.guideOpacity / 100 }}
               aria-hidden="true"
             >
-              <g
-                transform={
-                  isLandscape
-                    ? `translate(0, ${dims.svgViewBoxW}) rotate(-90)`
-                    : undefined
-                }
-              >
-                <rect
-                  x="0.35"
-                  y="0.35"
-                  width="254.42"
-                  height="339.46"
-                  fill="none"
-                  stroke="#94A3B8"
-                  strokeWidth="0.7"
-                />
-                <line
-                  x1="0"
-                  y1="42.52"
-                  x2="255.12"
-                  y2="42.52"
-                  stroke="#F59E0B"
-                  strokeWidth="0.7"
-                  strokeDasharray="4 2.5"
-                />
-                <rect
-                  x="17.01"
-                  y="59.53"
-                  width="221.1"
-                  height="221.1"
-                  fill="rgba(6,182,212,0.14)"
-                  stroke="#06B6D4"
-                  strokeWidth="0.8"
-                />
-                <rect
-                  x="17.01"
-                  y="286"
-                  width="221.1"
-                  height="48"
-                  fill="rgba(245,158,11,0.10)"
-                  stroke="#F59E0B"
-                  strokeWidth="0.7"
-                  strokeDasharray="3 2"
-                />
-              </g>
+              {isBolaNatal && bolaMetrics ? (
+                <>
+                  <rect
+                    x="4"
+                    y="4"
+                    width={SHEET_PORTRAIT_W - 8}
+                    height={SHEET_PORTRAIT_H - 8}
+                    fill="none"
+                    stroke="#94A3B8"
+                    strokeWidth="8"
+                  />
+                  {[bolaMetrics.y1, bolaMetrics.y2].map((by, bi) => {
+                    const cx = bolaMetrics.x + bolaMetrics.sizePx / 2;
+                    const cy = by + bolaMetrics.sizePx / 2;
+                    const r = bolaMetrics.sizePx / 2;
+                    return (
+                      <g key={bi}>
+                        <rect
+                          x={bolaMetrics.x}
+                          y={by}
+                          width={bolaMetrics.sizePx}
+                          height={bolaMetrics.sizePx}
+                          fill="rgba(6,182,212,0.10)"
+                          stroke="#06B6D4"
+                          strokeWidth="6"
+                          strokeDasharray="36 22"
+                        />
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={r}
+                          fill="rgba(245,158,11,0.08)"
+                          stroke="#F59E0B"
+                          strokeWidth="10"
+                        />
+                      </g>
+                    );
+                  })}
+                </>
+              ) : (
+                <g
+                  transform={
+                    isLandscape
+                      ? `translate(0, ${dims.svgViewBoxW}) rotate(-90)`
+                      : undefined
+                  }
+                >
+                  <rect
+                    x="0.35"
+                    y="0.35"
+                    width="254.42"
+                    height="339.46"
+                    fill="none"
+                    stroke="#94A3B8"
+                    strokeWidth="0.7"
+                  />
+                  <line
+                    x1="0"
+                    y1="42.52"
+                    x2="255.12"
+                    y2="42.52"
+                    stroke="#F59E0B"
+                    strokeWidth="0.7"
+                    strokeDasharray="4 2.5"
+                  />
+                  <rect
+                    x="17.01"
+                    y="59.53"
+                    width="221.1"
+                    height="221.1"
+                    fill="rgba(6,182,212,0.14)"
+                    stroke="#06B6D4"
+                    strokeWidth="0.8"
+                  />
+                  <rect
+                    x="17.01"
+                    y="286"
+                    width="221.1"
+                    height="48"
+                    fill="rgba(245,158,11,0.10)"
+                    stroke="#F59E0B"
+                    strokeWidth="0.7"
+                    strokeDasharray="3 2"
+                  />
+                </g>
+              )}
             </svg>
           )}
         </div>
 
-        {/* Card Footer: Quick crop button + caption indicator */}
+        {/* Card Footer: Quick crop button + info */}
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] text-zinc-400 truncate">
-            {item.caption.trim()
-              ? item.caption.trim().replace(/\s+/g, ' ')
-              : 'Sem legenda'}
+            {isBolaNatal
+              ? `2 bolas Ø ${baseConfig.bolaSizeCm.toFixed(2).replace('.', ',')} cm`
+              : item.caption.trim()
+                ? item.caption.trim().replace(/\s+/g, ' ')
+                : 'Sem legenda'}
           </span>
           <button
             type="button"
@@ -249,18 +307,210 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
 
 PolaroidBulkCard.displayName = 'PolaroidBulkCard';
 
+interface ChaveiroBulkCardProps {
+  item: ChaveiroBulkItem;
+  index: number;
+  totalCount: number;
+  baseConfig: LayoutConfig;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+  onOpenCrop: (id: string, slot: 'A' | 'B') => void;
+  onRemove: (id: string) => void;
+}
+
+const ChaveiroBulkCard: React.FC<ChaveiroBulkCardProps> = React.memo(
+  ({ item, index, totalCount, baseConfig, isSelected, onSelect, onOpenCrop, onRemove }) => {
+    const cardRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const geom = computeSheetGeometry(
+      { ...baseConfig, orientation: 'portrait', clienteChaveiroMode: true },
+      '3x4_cliente'
+    );
+
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      renderSheetToCanvas(canvas, {
+        mode: '3x4_cliente',
+        config: {
+          ...baseConfig,
+          orientation: 'portrait',
+          clienteChaveiroMode: true,
+          clienteSwapCounts: item.swapCounts,
+        },
+        photoImg: item.photoA ? item.photoA.sourceImg : null,
+        polaroidCropTransform: item.photoA
+          ? { zoom: item.photoA.cropZoom, offset: item.photoA.cropOffset }
+          : undefined,
+        clientePhotoBImg: item.photoB ? item.photoB.sourceImg : null,
+        clientePhotoBTransform: item.photoB
+          ? { zoom: item.photoB.cropZoom, offset: item.photoB.cropOffset }
+          : undefined,
+        clienteSwapCounts: item.swapCounts,
+        calendarImg: null,
+        isExport: false,
+        renderScale: 0.28,
+      });
+    }, [baseConfig, item]);
+
+    useEffect(() => {
+      if (isSelected && cardRef.current) {
+        cardRef.current.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      }
+    }, [isSelected]);
+
+    const countA = item.swapCounts ? 4 : 5;
+    const countB = item.swapCounts ? 5 : 4;
+
+    return (
+      <div
+        ref={cardRef}
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelect(item.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect(item.id);
+          }
+        }}
+        className={`group rounded-xl border p-2.5 transition-all cursor-pointer select-none flex flex-col gap-2 ${
+          isSelected
+            ? 'bg-[#171C25] border-amber-400 ring-2 ring-amber-400/70 shadow-[0_12px_36px_rgba(245,158,11,0.18)]'
+            : 'bg-[#11151C] border-[#232832] hover:border-zinc-500'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold tabular-nums shrink-0 ${
+                isSelected
+                  ? 'bg-amber-500 text-zinc-950'
+                  : 'bg-[#1D232E] text-zinc-300'
+              }`}
+            >
+              #{index + 1}
+            </span>
+            <span className="text-xs font-medium text-zinc-200 truncate">
+              {item.photoB ? `Par A (${countA}) + B (${countB})` : `Falta Foto B (${countA}+${countB})`}
+            </span>
+          </div>
+
+          {totalCount > 1 && (
+            <button
+              type="button"
+              title="Remover esta folha Chaveiro do lote"
+              aria-label={`Remover Chaveiro #${index + 1}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(item.id);
+              }}
+              className="p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div
+          className="relative w-full overflow-hidden rounded-md shadow-lg ring-1 ring-white/10 bg-white"
+          style={{ aspectRatio: '2 / 3' }}
+        >
+          <canvas ref={canvasRef} className="block w-full h-full" />
+
+          {baseConfig.guideOpacity > 0 && (
+            <svg
+              viewBox={`0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+              style={{ opacity: baseConfig.guideOpacity / 100 }}
+              aria-hidden="true"
+            >
+              <rect
+                x="4"
+                y="4"
+                width={SHEET_PORTRAIT_W - 8}
+                height={SHEET_PORTRAIT_H - 8}
+                fill="none"
+                stroke="#94A3B8"
+                strokeWidth="8"
+              />
+              {geom.photoRects.map((rect, ri) => (
+                <rect
+                  key={ri}
+                  x={rect.x}
+                  y={rect.y}
+                  width={rect.w}
+                  height={rect.h}
+                  fill="rgba(6,182,212,0.10)"
+                  stroke="#06B6D4"
+                  strokeWidth="6"
+                  strokeDasharray="30 18"
+                />
+              ))}
+            </svg>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          <button
+            type="button"
+            disabled={!item.photoA}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(item.id);
+              onOpenCrop(item.id, 'A');
+            }}
+            className="inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-[#181D26] text-cyan-300 border-cyan-500/35 hover:border-cyan-400"
+          >
+            <Crop className="w-3 h-3" />
+            <span>Recortar A (3:4)</span>
+          </button>
+          <button
+            type="button"
+            disabled={!item.photoB}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(item.id);
+              onOpenCrop(item.id, 'B');
+            }}
+            className="inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-[#181D26] text-amber-300 border-amber-500/35 hover:border-amber-400"
+          >
+            <Crop className="w-3 h-3" />
+            <span>{item.photoB ? 'Recortar B (3:4)' : 'Sem Foto B'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+);
+
+ChaveiroBulkCard.displayName = 'ChaveiroBulkCard';
+
 interface PreviewCanvasProps {
   mode: EditorMode;
   config: LayoutConfig;
   onChangeConfig: (updater: (prev: LayoutConfig) => LayoutConfig) => void;
   photoImg: CanvasImageSource | null;
   polaroidCroppedImg: CanvasImageSource | null;
+  clientePhotoBImg?: CanvasImageSource | null;
+  clientePhotoBCroppedImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
   polaroidBulkItems?: PolaroidBulkItem[];
   selectedBulkId?: string | null;
   onSelectBulkItem?: (id: string) => void;
   onRemoveBulkItem?: (id: string) => void;
   onOpenBulkItemCrop?: (id: string) => void;
+  chaveiroBulkItems?: ChaveiroBulkItem[];
+  selectedChaveiroBulkId?: string | null;
+  onSelectChaveiroBulkItem?: (id: string) => void;
+  onRemoveChaveiroBulkItem?: (id: string) => void;
+  onOpenChaveiroBulkCrop?: (id: string, slot: 'A' | 'B') => void;
+  onAddChaveiroSheet?: () => void;
+  onOpenClienteCrop?: (slot: 'A' | 'B') => void;
   bulkExportProgress?: PolaroidBulkExportProgress | null;
   onSelectPhotoFile: (file: File) => void;
   onSelectPhotoFiles?: (files: File[]) => void;
@@ -275,12 +525,21 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onChangeConfig,
   photoImg,
   polaroidCroppedImg,
+  clientePhotoBImg = null,
+  clientePhotoBCroppedImg = null,
   calendarImg,
   polaroidBulkItems = [],
   selectedBulkId = null,
   onSelectBulkItem,
   onRemoveBulkItem,
   onOpenBulkItemCrop,
+  chaveiroBulkItems = [],
+  selectedChaveiroBulkId = null,
+  onSelectChaveiroBulkItem,
+  onRemoveChaveiroBulkItem,
+  onOpenChaveiroBulkCrop,
+  onAddChaveiroSheet,
+  onOpenClienteCrop,
   bulkExportProgress = null,
   onSelectPhotoFile,
   onSelectPhotoFiles,
@@ -302,22 +561,37 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const [isFileDropOver, setIsFileDropOver] = useState(false);
   const [fontRevision, setFontRevision] = useState(0);
 
-  const isLandscape = config.orientation === 'landscape';
   const isCalMode = mode === '3x4_cal';
   const isPolaroid = mode === 'polaroid';
-  const isPolaroidBulk = isPolaroid && polaroidBulkItems.length > 0;
+  const isBolaNatal = mode === 'bola_natal';
+  const isClienteMode = mode === '3x4_cliente';
+  const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
+  const isFixedPortraitMode = isBolaNatal || isClienteMode;
+  const isSquareCropMode = isPolaroid || isBolaNatal;
+  const isLandscape = !isFixedPortraitMode && config.orientation === 'landscape';
+  const isChaveiroBulk = isChaveiroMode && chaveiroBulkItems.length > 0;
+  const isBulkMode =
+    (isSquareCropMode && polaroidBulkItems.length > 0) || isChaveiroBulk;
   const spec = getModeGridSpec(mode);
   const dims = getSheetDimensions(mode, config.orientation);
   const canvasW = dims.w;
   const canvasH = dims.h;
+  const bolaMetrics = isBolaNatal
+    ? computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm)
+    : null;
+  const clienteGeom = isClienteMode
+    ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')
+    : null;
 
-  const selectedBulkIndex = isPolaroidBulk
-    ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
-    : -1;
+  const selectedBulkIndex = isChaveiroBulk
+    ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
+    : isBulkMode
+      ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
+      : -1;
 
   // Ensure Google Fonts (preloaded or dynamic custom fonts) trigger a canvas redraw as soon as loaded
   useEffect(() => {
-    if (!isPolaroid || isPolaroidBulk || typeof document === 'undefined' || !('fonts' in document)) return;
+    if (!isPolaroid || isBulkMode || typeof document === 'undefined' || !('fonts' in document)) return;
     let cancelled = false;
     const weight = config.polaroidFont === 'Caveat' ? 500 : 400;
     ensureGoogleFontLoaded(config.polaroidFont, weight)
@@ -334,11 +608,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       cancelled = true;
       document.fonts.removeEventListener?.('loadingdone', onLoadingDone);
     };
-  }, [isPolaroid, isPolaroidBulk, config.polaroidFont]);
+  }, [isPolaroid, isBulkMode, config.polaroidFont]);
 
   // Render preview via requestAnimationFrame for single-sheet modes
   useEffect(() => {
-    if (isPolaroidBulk) return;
+    if (isBulkMode) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -349,9 +623,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     rafRef.current = requestAnimationFrame(() => {
       renderSheetToCanvas(canvas, {
         mode,
-        config,
+        config: isFixedPortraitMode ? { ...config, orientation: 'portrait' } : config,
         photoImg,
         polaroidCroppedImg,
+        clientePhotoBImg,
+        clientePhotoBCroppedImg,
+        clienteSwapCounts: config.clienteSwapCounts,
         calendarImg,
         isExport: false,
         isDraggingMini,
@@ -365,11 +642,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       }
     };
   }, [
-    isPolaroidBulk,
+    isBulkMode,
+    isFixedPortraitMode,
     mode,
     config,
     photoImg,
     polaroidCroppedImg,
+    clientePhotoBImg,
+    clientePhotoBCroppedImg,
     calendarImg,
     isDraggingMini,
     isHoveringMini,
@@ -453,9 +733,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       f.type.startsWith('image/')
     );
     if (files.length === 0) return;
-    if (isPolaroid && onSelectPhotoFiles) {
+    if (isSquareCropMode && onSelectPhotoFiles) {
       onSelectPhotoFiles(files);
-    } else {
+    } else if (!isChaveiroBulk) {
       onSelectPhotoFile(files[0]);
     }
   };
@@ -485,34 +765,38 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     return isLandscape ? '480px' : '420px';
   };
 
-  const specSummary = isPolaroidBulk
-    ? `${polaroidBulkItems.length} Polaroids · ${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`
-    : `${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`;
+  const specSummary = isChaveiroBulk
+    ? `${chaveiroBulkItems.length} ${chaveiroBulkItems.length === 1 ? 'folha Chaveiro' : 'folhas Chaveiro'} · ${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`
+    : isBulkMode
+      ? `${polaroidBulkItems.length} ${isBolaNatal ? 'folhas Bola de Natal' : 'Polaroids'} · ${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`
+      : `${dims.w} × ${dims.h} px (${dims.cmLabel} @ 300 ppcm)`;
 
   return (
     <main className="flex-1 min-w-0 flex flex-col bg-[#080A0D] overflow-hidden">
       {/* Top workspace toolbar */}
       <div className="h-12 shrink-0 border-b border-[#1E232C] bg-[#0D1015] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          {/* Orientation toggle */}
-          <button
-            type="button"
-            onClick={() =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                orientation:
-                  prev.orientation === 'portrait' ? 'landscape' : 'portrait',
-              }))
-            }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#171B22] hover:bg-[#202630] border border-[#272D38] rounded-md transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <RotateCw className="w-3.5 h-3.5 text-amber-400" />
-            <span>
-              {isLandscape
-                ? `Paisagem ${dims.landscapeCmLabel}`
-                : `Retrato ${dims.portraitCmLabel}`}
-            </span>
-          </button>
+          {/* Orientation toggle (hidden in fixed portrait 10x15 modes) */}
+          {!isFixedPortraitMode && (
+            <button
+              type="button"
+              onClick={() =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  orientation:
+                    prev.orientation === 'portrait' ? 'landscape' : 'portrait',
+                }))
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#171B22] hover:bg-[#202630] border border-[#272D38] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCw className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {isLandscape
+                  ? `Paisagem ${dims.landscapeCmLabel}`
+                  : `Retrato ${dims.portraitCmLabel}`}
+              </span>
+            </button>
+          )}
 
           {/* Guide quick toggle */}
           <button
@@ -537,7 +821,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             </span>
           </button>
 
-          {isPolaroid && !isPolaroidBulk && photoImg && (
+          {isSquareCropMode && !isBulkMode && photoImg && (
             <button
               type="button"
               onClick={onOpenPolaroidCrop}
@@ -548,7 +832,43 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             </button>
           )}
 
-          {isPolaroidBulk && selectedBulkId && onOpenBulkItemCrop && (
+          {isClienteMode && !isChaveiroMode && photoImg && (
+            <button
+              type="button"
+              onClick={() => onOpenClienteCrop?.('A')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>Recortar 3:4</span>
+            </button>
+          )}
+
+          {isChaveiroMode && !isChaveiroBulk && (photoImg || clientePhotoBImg) && (
+            <div className="flex items-center gap-1.5">
+              {photoImg && (
+                <button
+                  type="button"
+                  onClick={() => onOpenClienteCrop?.('A')}
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-cyan-300 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-500/40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Recortar A (3:4)</span>
+                </button>
+              )}
+              {clientePhotoBImg && (
+                <button
+                  type="button"
+                  onClick={() => onOpenClienteCrop?.('B')}
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Recortar B (3:4)</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {isBulkMode && !isChaveiroBulk && selectedBulkId && onOpenBulkItemCrop && (
             <button
               type="button"
               onClick={() => onOpenBulkItemCrop(selectedBulkId)}
@@ -604,7 +924,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         onDragLeave={() => setIsFileDropOver(false)}
         onDrop={handleDropOnPreview}
         className={`relative flex-1 scroll-smooth p-4 sm:p-6 ${
-          isPolaroidBulk
+          isBulkMode
             ? 'overflow-y-auto overflow-x-hidden'
             : 'overflow-auto flex items-center justify-center'
         }`}
@@ -614,20 +934,42 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           backgroundSize: '20px 20px',
         }}
       >
-        {isPolaroidBulk ? (
+        {isBulkMode ? (
           <div className="w-full max-w-[1600px] mx-auto space-y-4 pb-6">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#10141C]/90 border border-[#232832] text-xs">
               <div className="flex items-center gap-2 text-zinc-200">
                 <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold">
-                  Modo Lote Polaroid
+                  {isChaveiroBulk
+                    ? 'Modo Lote Chaveiro (5 + 4)'
+                    : isBolaNatal
+                      ? 'Modo Lote Bola de Natal'
+                      : 'Modo Lote Polaroid'}
                 </span>
                 <span className="text-zinc-400">
-                  Clique em qualquer Polaroid para editar legenda, estilo ou recorte 1:1 no menu lateral.
+                  {isChaveiroBulk
+                    ? 'Clique em qualquer folha para editar os recortes 3:4 ou inverter 5 ↔ 4 no menu lateral.'
+                    : isBolaNatal
+                      ? 'Clique em qualquer folha para ajustar o recorte 1:1 individual das 2 bolas.'
+                      : 'Clique em qualquer Polaroid para editar legenda, estilo ou recorte 1:1 no menu lateral.'}
                 </span>
               </div>
-              <span className="font-mono tabular-nums text-zinc-300">
-                {polaroidBulkItems.length} {polaroidBulkItems.length === 1 ? 'foto' : 'fotos'} no lote
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono tabular-nums text-zinc-300">
+                  {isChaveiroBulk
+                    ? `${chaveiroBulkItems.length} ${chaveiroBulkItems.length === 1 ? 'folha' : 'folhas'} no lote`
+                    : `${polaroidBulkItems.length} ${polaroidBulkItems.length === 1 ? 'foto' : 'fotos'} no lote`}
+                </span>
+                {isChaveiroBulk && onAddChaveiroSheet && (
+                  <button
+                    type="button"
+                    onClick={onAddChaveiroSheet}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar folha</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div
@@ -636,22 +978,58 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                 gridTemplateColumns: `repeat(auto-fill, minmax(${getBulkGridMinWidth()}, 1fr))`,
               }}
             >
-              {polaroidBulkItems.map((item, idx) => (
-                <PolaroidBulkCard
-                  key={item.id}
-                  item={item}
-                  index={idx}
-                  baseConfig={config}
-                  isSelected={item.id === selectedBulkId}
-                  onSelect={(id) => onSelectBulkItem?.(id)}
-                  onOpenCrop={(id) => onOpenBulkItemCrop?.(id)}
-                  onRemove={(id) => onRemoveBulkItem?.(id)}
-                />
-              ))}
+              {isChaveiroBulk ? (
+                <>
+                  {chaveiroBulkItems.map((item, idx) => (
+                    <ChaveiroBulkCard
+                      key={item.id}
+                      item={item}
+                      index={idx}
+                      totalCount={chaveiroBulkItems.length}
+                      baseConfig={config}
+                      isSelected={item.id === selectedChaveiroBulkId}
+                      onSelect={(id) => onSelectChaveiroBulkItem?.(id)}
+                      onOpenCrop={(id, slot) => onOpenChaveiroBulkCrop?.(id, slot)}
+                      onRemove={(id) => onRemoveChaveiroBulkItem?.(id)}
+                    />
+                  ))}
+                  {onAddChaveiroSheet && (
+                    <button
+                      type="button"
+                      onClick={onAddChaveiroSheet}
+                      title="Adicionar folha"
+                      aria-label="Adicionar nova folha Chaveiro 10×15"
+                      className="rounded-xl border border-dashed border-[#343C4C] hover:border-amber-400 bg-[#0E1116]/80 hover:bg-amber-500/8 p-4 transition-all cursor-pointer flex flex-col items-center justify-center gap-2.5 text-zinc-400 hover:text-amber-300"
+                      style={{ aspectRatio: '2 / 3', minHeight: '220px' }}
+                    >
+                      <span className="w-12 h-12 rounded-full bg-[#171C25] border border-[#2C3340] flex items-center justify-center">
+                        <Plus className="w-6 h-6" />
+                      </span>
+                      <span className="text-xs font-semibold">Adicionar folha</span>
+                      <span className="text-[11px] text-zinc-500">10×15 · 5 + 4</span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                polaroidBulkItems.map((item, idx) => (
+                  <PolaroidBulkCard
+                    key={item.id}
+                    mode={isBolaNatal ? 'bola_natal' : 'polaroid'}
+                    item={item}
+                    index={idx}
+                    baseConfig={config}
+                    isSelected={item.id === selectedBulkId}
+                    onSelect={(id) => onSelectBulkItem?.(id)}
+                    onOpenCrop={(id) => onOpenBulkItemCrop?.(id)}
+                    onRemove={(id) => onRemoveBulkItem?.(id)}
+                  />
+                ))
+              )}
             </div>
           </div>
         ) : (
-          /* Single Sheet Frame + Canvas + SVG Guide Overlay */
+          /* Single Sheet Frame + Canvas + SVG Guide Overlay (+ compact add button in Chaveiro mode) */
+          <div className="flex items-center justify-center gap-4">
           <div
             className="relative shadow-[0_24px_70px_rgba(0,0,0,0.75)] ring-1 ring-white/10 select-none"
             style={getCanvasStyle()}
@@ -680,9 +1058,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             {config.guideOpacity > 0 && (
               <svg
                 viewBox={
-                  isLandscape
-                    ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
-                    : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
+                  isFixedPortraitMode
+                    ? `0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`
+                    : isLandscape
+                      ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
+                      : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
                 }
                 className="absolute inset-0 w-full h-full pointer-events-none"
                 style={{ opacity: config.guideOpacity / 100 }}
@@ -787,9 +1167,101 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                       />
                     </>
                   )}
+                  {mode === 'bola_natal' && bolaMetrics && (
+                    <>
+                      <rect
+                        x="4"
+                        y="4"
+                        width={SHEET_PORTRAIT_W - 8}
+                        height={SHEET_PORTRAIT_H - 8}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth="6"
+                      />
+                      <line
+                        x1={SHEET_PORTRAIT_W / 2}
+                        y1="0"
+                        x2={SHEET_PORTRAIT_W / 2}
+                        y2={SHEET_PORTRAIT_H}
+                        stroke="#94A3B8"
+                        strokeWidth="4"
+                        strokeDasharray="24 18"
+                      />
+                      {[bolaMetrics.y1, bolaMetrics.y2].map((by, bi) => {
+                        const cx = bolaMetrics.x + bolaMetrics.sizePx / 2;
+                        const cy = by + bolaMetrics.sizePx / 2;
+                        const r = bolaMetrics.sizePx / 2;
+                        return (
+                          <g key={bi}>
+                            <rect
+                              x={bolaMetrics.x}
+                              y={by}
+                              width={bolaMetrics.sizePx}
+                              height={bolaMetrics.sizePx}
+                              fill="rgba(6,182,212,0.10)"
+                              stroke="#06B6D4"
+                              strokeWidth="6"
+                              strokeDasharray="36 22"
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={r}
+                              fill="rgba(245,158,11,0.08)"
+                              stroke="#F59E0B"
+                              strokeWidth="10"
+                            />
+                          </g>
+                        );
+                      })}
+                    </>
+                  )}
+                  {mode === '3x4_cliente' && clienteGeom && (
+                    <>
+                      <rect
+                        x="4"
+                        y="4"
+                        width={SHEET_PORTRAIT_W - 8}
+                        height={SHEET_PORTRAIT_H - 8}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth="6"
+                      />
+                      {clienteGeom.photoRects.map((rect, ri) => {
+                        const aCount = config.clienteSwapCounts ? 4 : 5;
+                        const isSlotB = config.clienteChaveiroMode && ri >= aCount;
+                        return (
+                          <rect
+                            key={ri}
+                            x={rect.x}
+                            y={rect.y}
+                            width={rect.w}
+                            height={rect.h}
+                            fill={isSlotB ? 'rgba(245,158,11,0.12)' : 'rgba(6,182,212,0.12)'}
+                            stroke={isSlotB ? '#F59E0B' : '#06B6D4'}
+                            strokeWidth="6"
+                            strokeDasharray="28 16"
+                          />
+                        );
+                      })}
+                    </>
+                  )}
                 </g>
               </svg>
             )}
+          </div>
+
+          {isChaveiroMode && !isChaveiroBulk && onAddChaveiroSheet && (
+            <button
+              type="button"
+              onClick={onAddChaveiroSheet}
+              title="Adicionar folha"
+              aria-label="Adicionar folha"
+              className="shrink-0 w-11 h-11 rounded-full bg-[#151A22] hover:bg-amber-500 border border-[#2F3746] hover:border-amber-400 text-zinc-200 hover:text-zinc-950 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+          )}
           </div>
         )}
 
@@ -798,18 +1270,28 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           <div className="fixed inset-4 sm:absolute rounded-xl border-2 border-dashed border-amber-400 bg-[#0B0D10]/85 backdrop-blur-xs flex flex-col items-center justify-center gap-3 pointer-events-none z-20">
             <Upload className="w-10 h-10 text-amber-400" />
             <p className="text-base font-semibold text-zinc-100">
-              {isPolaroid
-                ? isPolaroidBulk
-                  ? 'Solte as fotos para adicionar ao lote Polaroid'
-                  : 'Solte 1 foto para recorte único ou várias para Lote Polaroid'
-                : `Solte a foto ${spec.labelShort} para preencher a folha`}
+              {isChaveiroMode
+                ? isChaveiroBulk
+                  ? 'Selecione uma folha no menu lateral para enviar Foto A e Foto B'
+                  : 'Solte a foto para aplicar na Foto A (3:4)'
+                : isSquareCropMode
+                  ? isBulkMode
+                    ? `Solte as fotos para adicionar ao lote ${spec.labelShort}`
+                    : `Solte 1 foto para recorte único ou várias para Lote ${spec.labelShort}`
+                  : isClienteMode
+                    ? 'Solte a foto do cliente para recortar em 3:4'
+                    : `Solte a foto ${spec.labelShort} para preencher a folha`}
             </p>
             <p className="text-xs text-zinc-400">
               {isCalMode
                 ? 'Preenchimento automático das 6 fotos + mini-foto do calendário'
-                : isPolaroid
-                  ? '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
-                  : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
+                : isChaveiroMode
+                  ? 'Use o botão + para adicionar mais folhas 10×15 (5 + 4) ao lote (.ZIP)'
+                  : isClienteMode
+                    ? 'Abre recorte 3:4 com travamento simétrico e replica 9 vezes (grade 3×3)'
+                    : isSquareCropMode
+                      ? '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
+                      : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
             </p>
           </div>
         )}
@@ -854,7 +1336,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           disabled={Boolean(bulkExportProgress)}
           className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 disabled:opacity-70 rounded-md"
         >
-          {isPolaroidBulk ? (
+          {isBulkMode ? (
             <>
               <FolderArchive className="w-3.5 h-3.5" />
               <span>

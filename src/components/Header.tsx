@@ -98,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={openMenu}
             className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
               menuOpen
                 ? 'bg-[#1D222C] border-amber-500/60 text-zinc-100'
@@ -164,8 +164,8 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Zone 2: Clean unboxed spec summary */}
       <div className="hidden xl:flex items-center gap-2.5 text-xs text-zinc-400 font-mono tabular-nums whitespace-nowrap">
         <span className="text-zinc-200 font-medium">
-          {mode === 'polaroid' && isPolaroidBulk
-            ? `Polaroid Lote (${bulkCount})`
+          {isPolaroidBulk
+            ? `${activeMode.shortLabel} Lote (${bulkCount})`
             : activeMode.shortLabel}
         </span>
         <span aria-hidden="true">·</span>
@@ -194,7 +194,7 @@ export const Header: React.FC<HeaderProps> = ({
           disabled={Boolean(bulkExportProgress)}
           className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 active:bg-amber-600 disabled:opacity-70 disabled:cursor-wait rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
         >
-          {mode === 'polaroid' && isPolaroidBulk ? (
+          {isPolaroidBulk ? (
             <>
               <FolderArchive className="w-4 h-4" />
               <span>

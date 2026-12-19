@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  ArrowLeftRight,
   Calendar,
   ChevronDown,
   ChevronLeft,
@@ -19,6 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_SIZE_CM,
+  BOLA_NATAL_PRESET_CMS,
+  ChaveiroBulkItem,
   CutLinesMode,
   EditorMode,
   getModeGridSpec,
@@ -34,7 +40,9 @@ import {
   PPMM,
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
+  SHEET_PORTRAIT_H,
 } from '../types/layout';
+import { computeBolaNatalMetrics, computeSheetGeometry } from '../utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from '../utils/googleFonts';
 
 interface SidebarControlsProps {
@@ -58,6 +66,24 @@ interface SidebarControlsProps {
   onUpdateSelectedBulkItem?: (patch: Partial<PolaroidBulkItem>) => void;
   onApplyStyleToAllBulk?: () => void;
   onOpenBulkItemCrop?: (id: string) => void;
+  // 3x4 (enviado pelo cliente) / Chaveiro props
+  clienteBName?: string | null;
+  clienteBPreviewUrl?: string | null;
+  clienteBCroppedPreviewUrl?: string | null;
+  clienteBDimensions?: { w: number; h: number } | null;
+  onOpenClienteCrop?: (slot: 'A' | 'B') => void;
+  onSelectClienteBFile?: (file: File) => void;
+  onClearClienteB?: () => void;
+  chaveiroBulkItems?: ChaveiroBulkItem[];
+  selectedChaveiroBulkId?: string | null;
+  onSelectChaveiroBulkItem?: (id: string) => void;
+  onRemoveChaveiroBulkItem?: (id: string) => void;
+  onClearChaveiroBulkItems?: () => void;
+  onAddChaveiroSheet?: () => void;
+  onOpenChaveiroBulkCrop?: (id: string, slot: 'A' | 'B') => void;
+  onReplaceChaveiroSlotFile?: (id: string, slot: 'A' | 'B', file: File) => void;
+  onClearChaveiroSlot?: (id: string, slot: 'A' | 'B') => void;
+  onToggleChaveiroBulkSwap?: (id: string) => void;
   calendarName: string | null;
   isCustomCalendar: boolean;
   onSelectCalendarFile: (file: File) => void;
@@ -187,6 +213,23 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onUpdateSelectedBulkItem,
   onApplyStyleToAllBulk,
   onOpenBulkItemCrop,
+  clienteBName = null,
+  clienteBPreviewUrl = null,
+  clienteBCroppedPreviewUrl = null,
+  clienteBDimensions = null,
+  onOpenClienteCrop,
+  onSelectClienteBFile,
+  onClearClienteB,
+  chaveiroBulkItems = [],
+  selectedChaveiroBulkId = null,
+  onSelectChaveiroBulkItem,
+  onRemoveChaveiroBulkItem,
+  onClearChaveiroBulkItems,
+  onAddChaveiroSheet,
+  onOpenChaveiroBulkCrop,
+  onReplaceChaveiroSlotFile,
+  onClearChaveiroSlot,
+  onToggleChaveiroBulkSwap,
   calendarName,
   isCustomCalendar,
   onSelectCalendarFile,
@@ -196,16 +239,34 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 }) => {
   const isCalMode = mode === '3x4_cal';
   const isPolaroid = mode === 'polaroid';
-  const isPolaroidBulk = isPolaroid && polaroidBulkItems.length > 0;
-  const selectedBulkIndex = isPolaroidBulk
+  const isBolaNatal = mode === 'bola_natal';
+  const isClienteMode = mode === '3x4_cliente';
+  const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
+  const isFixedPortraitMode = isBolaNatal || isClienteMode;
+  const isSquareCropMode = isPolaroid || isBolaNatal;
+  const isChaveiroBulk = isChaveiroMode && chaveiroBulkItems.length > 0;
+  const isBulkMode = isSquareCropMode && polaroidBulkItems.length > 0;
+  const selectedBulkIndex = isBulkMode
     ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
     : -1;
   const selectedBulkItem =
     selectedBulkIndex >= 0 ? polaroidBulkItems[selectedBulkIndex] : null;
+  const selectedChaveiroIndex = isChaveiroBulk
+    ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
+    : -1;
+  const selectedChaveiroItem =
+    selectedChaveiroIndex >= 0 ? chaveiroBulkItems[selectedChaveiroIndex] : null;
 
   const spec = getModeGridSpec(mode);
   const dims = getSheetDimensions(mode, config.orientation);
   const totalPhotos = spec.cols * spec.rows;
+  const bolaMetrics = isBolaNatal
+    ? computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm)
+    : null;
+  const clienteGeom = isClienteMode
+    ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')
+    : null;
+  const clienteFirstRect = clienteGeom?.photoRects[0] ?? null;
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     files: true,
@@ -217,6 +278,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   });
 
   const [photoDragOver, setPhotoDragOver] = useState(false);
+  const [photoBDragOver, setPhotoBDragOver] = useState(false);
   const [calDragOver, setCalDragOver] = useState(false);
   const [customFontInput, setCustomFontInput] = useState('');
   const [isLoadingCustomFont, setIsLoadingCustomFont] = useState(false);
@@ -227,6 +289,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const [styleAppliedMsg, setStyleAppliedMsg] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoBInputRef = useRef<HTMLInputElement>(null);
+  const chaveiroSlotAInputRef = useRef<HTMLInputElement>(null);
+  const chaveiroSlotBInputRef = useRef<HTMLInputElement>(null);
   const calInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -254,7 +319,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     textColor?: string;
     captionOffsetYMm?: number;
   }) => {
-    if (isPolaroidBulk && selectedBulkItem && onUpdateSelectedBulkItem) {
+    if (isBulkMode && isPolaroid && selectedBulkItem && onUpdateSelectedBulkItem) {
       onUpdateSelectedBulkItem(patch);
     } else {
       onChangeConfig((prev) => ({
@@ -301,7 +366,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   };
 
   const handleApplyStyleToAllClick = () => {
-    if (!onApplyStyleToAllBulk || !isPolaroidBulk) return;
+    if (!onApplyStyleToAllBulk || !isBulkMode) return;
     onApplyStyleToAllBulk();
     setStyleAppliedMsg(`Estilo aplicado a ${polaroidBulkItems.length} fotos`);
     window.setTimeout(() => {
@@ -334,7 +399,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       f.type.startsWith('image/')
     );
     if (files.length === 0) return;
-    if (isPolaroid && onSelectPhotoFiles) {
+    if (isSquareCropMode && onSelectPhotoFiles) {
       onSelectPhotoFiles(files);
     } else {
       onSelectPhotoFile(files[0]);
@@ -353,9 +418,11 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const polaroidYPx = Math.round((SHEET_POLAROID_H - polaroidSizePx) / 2);
   const polaroidBottomPx = Math.max(0, SHEET_POLAROID_H - (polaroidYPx + polaroidSizePx));
 
-  const activeThumbUrl = isPolaroid
-    ? polaroidCroppedPreviewUrl || photoPreviewUrl
-    : photoPreviewUrl;
+  const activeThumbUrl =
+    isSquareCropMode || isClienteMode
+      ? polaroidCroppedPreviewUrl || photoPreviewUrl
+      : photoPreviewUrl;
+  const activeBThumbUrl = clienteBCroppedPreviewUrl || clienteBPreviewUrl;
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[410px] shrink-0 bg-[#13161C] border-b lg:border-b-0 lg:border-r border-[#232832] overflow-y-auto">
@@ -363,17 +430,54 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       <input
         ref={photoInputRef}
         type="file"
-        multiple={isPolaroid}
+        multiple={isSquareCropMode}
         accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
           if (files.length > 0) {
-            if (isPolaroid && onSelectPhotoFiles) {
+            if (isSquareCropMode && onSelectPhotoFiles) {
               onSelectPhotoFiles(files);
             } else {
               onSelectPhotoFile(files[0]);
             }
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={photoBInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && onSelectClienteBFile) onSelectClienteBFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={chaveiroSlotAInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && selectedChaveiroItem && onReplaceChaveiroSlotFile) {
+            onReplaceChaveiroSlotFile(selectedChaveiroItem.id, 'A', f);
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={chaveiroSlotBInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && selectedChaveiroItem && onReplaceChaveiroSlotFile) {
+            onReplaceChaveiroSlotFile(selectedChaveiroItem.id, 'B', f);
           }
           e.target.value = '';
         }}
@@ -397,18 +501,49 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         isOpen={openSections.files}
         onToggle={() => toggle('files')}
       >
+        {/* Toggle Modo Chaveiro — only in 3x4_cliente */}
+        {isClienteMode && (
+          <div className="rounded-lg bg-[#0E1116] border border-[#262C37] p-3 space-y-1.5">
+            <label className="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-100 cursor-pointer">
+              <span>Modo Chaveiro (2 fotos: 5 + 4)</span>
+              <input
+                type="checkbox"
+                checked={config.clienteChaveiroMode}
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    clienteChaveiroMode: e.target.checked,
+                  }))
+                }
+                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+              />
+            </label>
+            <p className="text-[11px] text-zinc-400 leading-snug">
+              {config.clienteChaveiroMode
+                ? 'Monta 5 cópias da Foto A e 4 da Foto B na folha 10×15. Use o botão + no Canvas para montar várias folhas e exportar em .ZIP.'
+                : 'Desligado: monta 9 cópias da mesma foto 3×4 na folha 10×15.'}
+            </p>
+          </div>
+        )}
+
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-200">
               {isCalMode
                 ? 'Foto 3×4 do Cliente (já cortada)'
-                : isPolaroid
-                  ? isPolaroidBulk
-                    ? `Lote Polaroid (${polaroidBulkItems.length} fotos)`
-                    : 'Foto Polaroid (Recorte 1:1 ou Lote)'
-                  : `Foto ${spec.labelShort} do Cliente`}
+                : isChaveiroMode
+                  ? isChaveiroBulk
+                    ? `Lote Chaveiro (${chaveiroBulkItems.length} ${chaveiroBulkItems.length === 1 ? 'folha' : 'folhas'})`
+                    : `Foto A (${config.clienteSwapCounts ? '4' : '5'} cópias · 3×4)`
+                  : isClienteMode
+                    ? 'Foto do Cliente (Recorte 3:4)'
+                    : isSquareCropMode
+                      ? isBulkMode
+                        ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
+                        : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
+                      : `Foto ${spec.labelShort} do Cliente`}
             </span>
-            {!photoPreviewUrl && !isPolaroidBulk && (
+            {!photoPreviewUrl && !isBulkMode && !isChaveiroBulk && (
               <button
                 type="button"
                 onClick={onLoadSamplePhoto}
@@ -419,7 +554,369 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             )}
           </div>
 
-          {isPolaroidBulk ? (
+          {isChaveiroBulk ? (
+            <div className="space-y-3">
+              {/* Compact queue with + Nova folha */}
+              <div className="rounded-lg border border-[#262C37] bg-[#0E1116] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={onAddChaveiroSheet}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nova folha</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearChaveiroBulkItems}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Voltar p/ 1 folha</span>
+                  </button>
+                </div>
+
+                <div className="max-h-40 overflow-y-auto space-y-1 pr-0.5">
+                  {chaveiroBulkItems.map((item, idx) => {
+                    const active = item.id === selectedChaveiroBulkId;
+                    const countA = item.swapCounts ? 4 : 5;
+                    const countB = item.swapCounts ? 5 : 4;
+                    return (
+                      <div
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onSelectChaveiroBulkItem?.(item.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectChaveiroBulkItem?.(item.id);
+                          }
+                        }}
+                        className={`flex items-center gap-2 p-1.5 rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-500/15 border-amber-500/50 text-zinc-100'
+                            : 'bg-[#0B0D10] border-[#222731] text-zinc-300 hover:border-zinc-600'
+                        }`}
+                      >
+                        <div className="flex items-center -space-x-1.5 shrink-0">
+                          {item.photoA ? (
+                            <img
+                              src={item.photoA.objectUrl}
+                              alt={`A ${idx + 1}`}
+                              className="w-6 h-8 rounded object-cover border border-cyan-500/60 bg-white"
+                            />
+                          ) : (
+                            <div className="w-6 h-8 rounded border border-dashed border-cyan-500/50 bg-[#141820]" />
+                          )}
+                          {item.photoB ? (
+                            <img
+                              src={item.photoB.objectUrl}
+                              alt={`B ${idx + 1}`}
+                              className="w-6 h-8 rounded object-cover border border-amber-500/60 bg-white"
+                            />
+                          ) : (
+                            <div className="w-6 h-8 rounded border border-dashed border-amber-500/60 bg-[#141820] flex items-center justify-center text-[9px] text-amber-400">
+                              +
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-mono font-bold px-1 rounded ${
+                                active
+                                  ? 'bg-amber-500 text-zinc-950'
+                                  : 'bg-[#1A1F28] text-zinc-400'
+                              }`}
+                            >
+                              #{idx + 1}
+                            </span>
+                            <span className="text-[11px] font-medium truncate">
+                              {item.photoA && item.photoB
+                                ? `A (${countA}) + B (${countB})`
+                                : item.photoA
+                                  ? 'Falta Foto B'
+                                  : item.photoB
+                                    ? 'Falta Foto A'
+                                    : 'Folha vazia'}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-zinc-400 truncate mt-0.5">
+                            {item.photoA?.fileName || 'Sem A'} · {item.photoB?.fileName || 'Sem B'}
+                          </p>
+                        </div>
+                        {chaveiroBulkItems.length > 1 && (
+                          <button
+                            type="button"
+                            title="Remover folha Chaveiro"
+                            aria-label={`Remover Chaveiro #${idx + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveChaveiroBulkItem?.(item.id);
+                            }}
+                            className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Sheet Per-Sheet Editor */}
+              {selectedChaveiroItem && (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 p-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-300">
+                        Editando Folha #{selectedChaveiroIndex + 1} de {chaveiroBulkItems.length}
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        Fotos e inversão individuais desta folha
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={selectedChaveiroIndex <= 0}
+                        onClick={() => {
+                          const prev = chaveiroBulkItems[selectedChaveiroIndex - 1];
+                          if (prev) onSelectChaveiroBulkItem?.(prev.id);
+                        }}
+                        title="Folha anterior"
+                        className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedChaveiroIndex >= chaveiroBulkItems.length - 1}
+                        onClick={() => {
+                          const next = chaveiroBulkItems[selectedChaveiroIndex + 1];
+                          if (next) onSelectChaveiroBulkItem?.(next.id);
+                        }}
+                        title="Próxima folha"
+                        className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Per-sheet Swap 5 <-> 4 */}
+                  <button
+                    type="button"
+                    onClick={() => onToggleChaveiroBulkSwap?.(selectedChaveiroItem.id)}
+                    className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-[#131720] hover:bg-[#1B202C] border border-[#2F3746] text-amber-300 cursor-pointer"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>
+                      Inverter (5 ↔ 4) · A: {selectedChaveiroItem.swapCounts ? 4 : 5} / B:{' '}
+                      {selectedChaveiroItem.swapCounts ? 5 : 4}
+                    </span>
+                  </button>
+
+                  {/* Foto A dropzone + crop */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-cyan-300 block">
+                      Foto A ({selectedChaveiroItem.swapCounts ? 4 : 5} cópias · 3×4)
+                    </span>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setPhotoDragOver(true);
+                      }}
+                      onDragLeave={() => setPhotoDragOver(false)}
+                      onDrop={(e) =>
+                        handleFileDrop(
+                          e,
+                          (file) =>
+                            onReplaceChaveiroSlotFile?.(selectedChaveiroItem.id, 'A', file),
+                          setPhotoDragOver
+                        )
+                      }
+                      onClick={() => chaveiroSlotAInputRef.current?.click()}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          chaveiroSlotAInputRef.current?.click();
+                        }
+                      }}
+                      className={`rounded-lg border border-dashed p-2.5 transition-colors cursor-pointer ${
+                        photoDragOver
+                          ? 'border-cyan-400 bg-cyan-500/10'
+                          : 'border-cyan-500/40 bg-[#0E1116] hover:border-cyan-400'
+                      }`}
+                    >
+                      {selectedChaveiroItem.photoA ? (
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={selectedChaveiroItem.photoA.objectUrl}
+                            alt="Miniatura Foto A"
+                            className="w-10 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-zinc-100 truncate">
+                              {selectedChaveiroItem.photoA.fileName}
+                            </p>
+                            <p className="text-[10px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                              {selectedChaveiroItem.photoA.sourceDimensions.w} ×{' '}
+                              {selectedChaveiroItem.photoA.sourceDimensions.h} px
+                            </p>
+                            <div className="flex items-center gap-3 mt-1.5">
+                              <span className="text-[11px] font-medium text-cyan-400 hover:underline">
+                                Substituir
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onClearChaveiroSlot?.(selectedChaveiroItem.id, 'A');
+                                }}
+                                className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                Limpar
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2.5 py-0.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-cyan-400">
+                            <Upload className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-zinc-200">
+                              Enviar Foto A (recorte 3:4)
+                            </p>
+                            <p className="text-[10px] text-zinc-500 mt-0.5">
+                              Arraste ou clique aqui
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {selectedChaveiroItem.photoA && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenChaveiroBulkCrop?.(selectedChaveiroItem.id, 'A')
+                        }
+                        className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-cyan-300 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-500/35 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Crop className="w-3.5 h-3.5" />
+                        <span>Recortar Foto A (3:4)</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Foto B dropzone + crop */}
+                  <div className="space-y-1.5 pt-2 border-t border-amber-500/20">
+                    <span className="text-xs font-medium text-amber-300 block">
+                      Foto B ({selectedChaveiroItem.swapCounts ? 5 : 4} cópias · 3×4)
+                    </span>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setPhotoBDragOver(true);
+                      }}
+                      onDragLeave={() => setPhotoBDragOver(false)}
+                      onDrop={(e) =>
+                        handleFileDrop(
+                          e,
+                          (file) =>
+                            onReplaceChaveiroSlotFile?.(selectedChaveiroItem.id, 'B', file),
+                          setPhotoBDragOver
+                        )
+                      }
+                      onClick={() => chaveiroSlotBInputRef.current?.click()}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          chaveiroSlotBInputRef.current?.click();
+                        }
+                      }}
+                      className={`rounded-lg border border-dashed p-2.5 transition-colors cursor-pointer ${
+                        photoBDragOver
+                          ? 'border-amber-400 bg-amber-500/10'
+                          : 'border-amber-500/45 bg-[#0E1116] hover:border-amber-400'
+                      }`}
+                    >
+                      {selectedChaveiroItem.photoB ? (
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={selectedChaveiroItem.photoB.objectUrl}
+                            alt="Miniatura Foto B"
+                            className="w-10 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-zinc-100 truncate">
+                              {selectedChaveiroItem.photoB.fileName}
+                            </p>
+                            <p className="text-[10px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                              {selectedChaveiroItem.photoB.sourceDimensions.w} ×{' '}
+                              {selectedChaveiroItem.photoB.sourceDimensions.h} px
+                            </p>
+                            <div className="flex items-center gap-3 mt-1.5">
+                              <span className="text-[11px] font-medium text-amber-400 hover:underline">
+                                Substituir
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onClearChaveiroSlot?.(selectedChaveiroItem.id, 'B');
+                                }}
+                                className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                Limpar
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2.5 py-0.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-amber-400">
+                            <Upload className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-zinc-200">
+                              Enviar Foto B (recorte 3:4)
+                            </p>
+                            <p className="text-[10px] text-zinc-500 mt-0.5">
+                              Arraste ou clique aqui
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {selectedChaveiroItem.photoB && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenChaveiroBulkCrop?.(selectedChaveiroItem.id, 'B')
+                        }
+                        className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/35 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Crop className="w-3.5 h-3.5" />
+                        <span>Recortar Foto B (3:4)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {isChaveiroBulk ? null : isBulkMode ? (
             <div className="space-y-2">
               <div
                 onDragOver={(e) => {
@@ -494,7 +991,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                               {item.fileName}
                             </span>
                           </div>
-                          {item.caption.trim() && (
+                          {isPolaroid && item.caption.trim() && (
                             <p className="text-[10px] text-zinc-400 truncate mt-0.5">
                               {item.caption.trim()}
                             </p>
@@ -503,7 +1000,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                         <button
                           type="button"
                           title="Remover foto da fila"
-                          aria-label={`Remover Polaroid #${idx + 1}`}
+                          aria-label={`Remover item #${idx + 1}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onRemoveBulkItem?.(item.id);
@@ -545,10 +1042,10 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 <div className="flex items-center gap-3">
                   <img
                     src={activeThumbUrl}
-                    alt={isPolaroid ? 'Miniatura Polaroid' : 'Miniatura da foto'}
+                    alt={isSquareCropMode ? `Miniatura ${spec.labelShort}` : 'Miniatura da foto'}
                     referrerPolicy="no-referrer"
                     className={
-                      isPolaroid
+                      isSquareCropMode
                         ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
                         : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
                     }
@@ -564,7 +1061,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     )}
                     <div className="flex flex-wrap items-center gap-3 mt-2">
                       <span className="text-[11px] font-medium text-amber-400 hover:underline">
-                        {isPolaroid ? 'Substituir / Enviar Lote' : 'Substituir'}
+                        {isSquareCropMode ? 'Substituir / Enviar Lote' : 'Substituir'}
                       </span>
                       <button
                         type="button"
@@ -586,15 +1083,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-zinc-200">
-                      {isPolaroid
+                      {isSquareCropMode
                         ? 'Envie 1 foto (recorte 1:1) ou várias (Lote)'
                         : `Arraste a foto ${spec.labelShort} ou clique aqui`}
                     </p>
                     <p className="text-[11px] text-zinc-500 mt-0.5">
                       {isCalMode
                         ? 'Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)'
-                        : isPolaroid
-                          ? '1 foto abre recorte 1:1 · 2+ fotos ativam Lote Polaroid (.ZIP)'
+                        : isSquareCropMode
+                          ? `1 foto abre recorte 1:1 · 2+ fotos ativam Lote ${spec.labelShort} (.ZIP)`
                           : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
                     </p>
                   </div>
@@ -603,7 +1100,147 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </div>
           )}
 
-          {isPolaroid && !isPolaroidBulk && photoPreviewUrl && (
+          {isClienteMode && !isChaveiroBulk && photoPreviewUrl && (
+            <button
+              type="button"
+              onClick={() => onOpenClienteCrop?.('A')}
+              className={`w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                isChaveiroMode
+                  ? 'text-cyan-300 bg-cyan-500/12 hover:bg-cyan-500/20 border-cyan-500/35'
+                  : 'text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border-amber-500/35'
+              }`}
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>
+                {isChaveiroMode
+                  ? 'Recortar Foto A (3:4)'
+                  : polaroidCroppedPreviewUrl
+                    ? 'Reajustar Recorte 3:4 (Zoom / Borda Branca)'
+                    : 'Ajustar Recorte 3:4'}
+              </span>
+            </button>
+          )}
+
+          {/* Foto B + Inverter 5↔4 + Lote de Pares (.ZIP) for single Chaveiro mode */}
+          {isChaveiroMode && !isChaveiroBulk && (
+            <div className="space-y-2 pt-2 border-t border-[#232832]">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-200">
+                  Foto B ({config.clienteSwapCounts ? '5' : '4'} cópias · 3×4)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      clienteSwapCounts: !prev.clienteSwapCounts,
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-[#2F3746] bg-[#161B23] hover:bg-[#1E2530] text-amber-300 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <span>
+                    Inverter (5 ↔ 4)
+                  </span>
+                </button>
+              </div>
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setPhotoBDragOver(true);
+                }}
+                onDragLeave={() => setPhotoBDragOver(false)}
+                onDrop={(e) =>
+                  handleFileDrop(
+                    e,
+                    (file) => onSelectClienteBFile?.(file),
+                    setPhotoBDragOver
+                  )
+                }
+                onClick={() => photoBInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    photoBInputRef.current?.click();
+                  }
+                }}
+                className={`rounded-lg border border-dashed p-3 transition-colors cursor-pointer ${
+                  photoBDragOver
+                    ? 'border-amber-400 bg-amber-500/10'
+                    : 'border-amber-500/40 bg-[#0E1116] hover:border-amber-400'
+                }`}
+              >
+                {activeBThumbUrl ? (
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={activeBThumbUrl}
+                      alt="Miniatura Foto B"
+                      className="w-12 h-16 object-contain bg-white rounded border border-[#2A303D] shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-zinc-100 truncate">
+                        {clienteBName || 'Foto B carregada'}
+                      </p>
+                      {clienteBDimensions && (
+                        <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                          {clienteBDimensions.w} × {clienteBDimensions.h} px
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-3 mt-2">
+                        <span className="text-[11px] font-medium text-amber-400 hover:underline">
+                          Substituir
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClearClienteB?.();
+                          }}
+                          className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3 py-1">
+                    <div className="w-10 h-10 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-amber-400">
+                      <Upload className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-zinc-200">
+                        Enviar Foto B (recorte 3:4)
+                      </p>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Preenche as {config.clienteSwapCounts ? '5' : '4'} posições restantes da folha
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {clienteBPreviewUrl && (
+                <button
+                  type="button"
+                  onClick={() => onOpenClienteCrop?.('B')}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/35 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Recortar Foto B (3:4)</span>
+                </button>
+              )}
+
+              <p className="text-[11px] text-zinc-500 text-center pt-0.5">
+                Clique em <span className="font-mono font-bold text-zinc-300">+</span> ao lado da folha no Canvas para adicionar mais folhas.
+              </p>
+            </div>
+          )}
+
+          {isSquareCropMode && !isBulkMode && photoPreviewUrl && (
             <button
               type="button"
               onClick={onOpenPolaroidCrop}
@@ -616,6 +1253,56 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                   : 'Ajustar Recorte 1:1'}
               </span>
             </button>
+          )}
+
+          {isBolaNatal && isBulkMode && selectedBulkItem && (
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-amber-300">
+                    Folha #{selectedBulkIndex + 1} de {polaroidBulkItems.length}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 truncate">
+                    {selectedBulkItem.fileName}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={selectedBulkIndex <= 0}
+                    onClick={() => {
+                      const prev = polaroidBulkItems[selectedBulkIndex - 1];
+                      if (prev) onSelectBulkItem?.(prev.id);
+                    }}
+                    title="Folha anterior"
+                    className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedBulkIndex >= polaroidBulkItems.length - 1}
+                    onClick={() => {
+                      const next = polaroidBulkItems[selectedBulkIndex + 1];
+                      if (next) onSelectBulkItem?.(next.id);
+                    }}
+                    title="Próxima folha"
+                    className="p-1 rounded bg-[#141820] border border-[#2A303D] text-zinc-300 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenBulkItemCrop?.(selectedBulkItem.id)}
+                className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-300 bg-[#131720] hover:bg-[#1B202C] border border-amber-500/40 rounded-md transition-colors cursor-pointer"
+              >
+                <Crop className="w-3.5 h-3.5" />
+                <span>Recortar / Ajustar 1:1 desta foto</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -741,7 +1428,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       {isPolaroid && (
         <AccordionSection
           title={
-            isPolaroidBulk && selectedBulkIndex >= 0
+            isBulkMode && selectedBulkIndex >= 0
               ? `Legenda · Polaroid #${selectedBulkIndex + 1} de ${polaroidBulkItems.length}`
               : 'Legenda Polaroid (Texto + Emojis)'
           }
@@ -749,7 +1436,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           isOpen={openSections.caption}
           onToggle={() => toggle('caption')}
         >
-          {isPolaroidBulk && selectedBulkItem && (
+          {isBulkMode && selectedBulkItem && (
             <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -1024,7 +1711,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </div>
           </div>
 
-          {isPolaroidBulk && (
+          {isBulkMode && (
             <div className="pt-1 space-y-1.5 border-t border-[#232832]">
               <button
                 type="button"
@@ -1048,14 +1735,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         </AccordionSection>
       )}
 
-      {/* 3. Grade das Fotos / Enquadramento Polaroid 9x12 */}
+      {/* 3. Grade das Fotos / Enquadramento Polaroid / Bola de Natal */}
       <AccordionSection
         title={
           isCalMode
             ? 'Grade das 6 Fotos 3×4'
-            : isPolaroid
-              ? 'Enquadramento 9×12 (EZ Controller)'
-              : `Grade das 4 Fotos ${spec.labelShort}`
+            : isClienteMode
+              ? 'Grade das 9 Fotos 3×4 (10×15)'
+              : isPolaroid
+                ? 'Enquadramento 9×12 (EZ Controller)'
+                : isBolaNatal
+                  ? 'Tamanho & Espaçamento (10×15)'
+                  : `Grade das 4 Fotos ${spec.labelShort}`
         }
         icon={<Grid3X3 className="w-4 h-4" />}
         isOpen={openSections.grid}
@@ -1099,6 +1790,190 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 </span>
               </div>
             </div>
+          </>
+        ) : isBolaNatal && bolaMetrics ? (
+          <>
+            {/* Quick diameter presets */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-zinc-300 block">
+                Tamanhos rápidos (diâmetro)
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {BOLA_NATAL_PRESET_CMS.map((presetCm) => {
+                  const active = Math.abs(config.bolaSizeCm - presetCm) < 0.01;
+                  return (
+                    <button
+                      key={presetCm}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((prev) => {
+                          const maxGapCm = Math.max(
+                            0,
+                            (SHEET_PORTRAIT_H - 2 * Math.round(presetCm * PPCM)) / PPCM
+                          );
+                          return {
+                            ...prev,
+                            bolaSizeCm: presetCm,
+                            bolaGapCm: Math.min(prev.bolaGapCm, Number(maxGapCm.toFixed(2))),
+                          };
+                        })
+                      }
+                      className={`px-2 py-2 text-xs rounded-lg border transition-colors cursor-pointer font-mono tabular-nums ${
+                        active
+                          ? 'bg-amber-500 text-zinc-950 border-amber-400 font-bold'
+                          : 'bg-[#0E1116] text-zinc-200 border-[#262C37] hover:border-zinc-500 font-medium'
+                      }`}
+                    >
+                      {String(presetCm).replace('.', ',')} cm
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <NumericSliderRow
+              label="Tamanho da bola (1:1)"
+              unit="cm"
+              value={config.bolaSizeCm}
+              min={BOLA_NATAL_MIN_SIZE_CM}
+              max={BOLA_NATAL_MAX_SIZE_CM}
+              step={0.05}
+              decimals={2}
+              subLabel={`${bolaMetrics.sizePx}×${bolaMetrics.sizePx} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => {
+                  const clampedSize = Math.max(
+                    BOLA_NATAL_MIN_SIZE_CM,
+                    Math.min(BOLA_NATAL_MAX_SIZE_CM, val)
+                  );
+                  const maxGapCm = Math.max(
+                    0,
+                    (SHEET_PORTRAIT_H - 2 * Math.round(clampedSize * PPCM)) / PPCM
+                  );
+                  return {
+                    ...prev,
+                    bolaSizeCm: clampedSize,
+                    bolaGapCm: Math.min(prev.bolaGapCm, Number(maxGapCm.toFixed(2))),
+                  };
+                })
+              }
+            />
+
+            <NumericSliderRow
+              label="Distância entre as bolas"
+              unit="cm"
+              value={bolaMetrics.gapCm}
+              min={0}
+              max={Math.max(0.05, Number(bolaMetrics.maxGapCm.toFixed(2)))}
+              step={0.05}
+              decimals={2}
+              subLabel={`${bolaMetrics.gapPx} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => {
+                  const sizePx = Math.round(prev.bolaSizeCm * PPCM);
+                  const maxGapCm = Math.max(0, (SHEET_PORTRAIT_H - 2 * sizePx) / PPCM);
+                  return {
+                    ...prev,
+                    bolaGapCm: Math.max(0, Math.min(maxGapCm, val)),
+                  };
+                })
+              }
+            />
+
+            <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 space-y-1">
+              <div className="flex items-center justify-between">
+                <span>Centralização X</span>
+                <span className="text-zinc-200">
+                  x={Math.round(bolaMetrics.x)} px ({(bolaMetrics.x / PPCM).toFixed(2)} cm)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Posições Y (topo / base)</span>
+                <span className="text-zinc-200">
+                  y1={Math.round(bolaMetrics.y1)} · y2={Math.round(bolaMetrics.y2)} px
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Margens superior e inferior</span>
+                <span className="text-emerald-400">
+                  {bolaMetrics.marginCm.toFixed(2).replace('.', ',')} cm cada (simétrico)
+                </span>
+              </div>
+            </div>
+          </>
+        ) : isClienteMode ? (
+          <>
+            {isChaveiroBulk && (
+              <p className="text-[11px] text-zinc-400 leading-snug bg-[#0E1116] border border-[#232832] rounded-md px-2.5 py-1.5">
+                Configurações globais: aplicadas igualmente a todas as {chaveiroBulkItems.length} folhas do lote.
+              </p>
+            )}
+            <NumericSliderRow
+              label="Espaçamento horizontal"
+              unit="mm"
+              value={config.gridGapHMm}
+              min={0}
+              max={4}
+              step={0.1}
+              decimals={2}
+              subLabel={`${Math.round(config.gridGapHMm * PPMM)} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridGapHMm: Math.max(0, val) }))
+              }
+            />
+            <NumericSliderRow
+              label="Espaçamento vertical"
+              unit="mm"
+              value={config.gridGapVMm}
+              min={0}
+              max={8}
+              step={0.1}
+              decimals={2}
+              subLabel={`${Math.round(config.gridGapVMm * PPMM)} px`}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridGapVMm: Math.max(0, val) }))
+              }
+            />
+            <NumericSliderRow
+              label="Deslocamento X da grade"
+              unit="mm"
+              value={config.gridOffsetXMm}
+              min={-8}
+              max={8}
+              step={0.1}
+              decimals={2}
+              subLabel={clienteFirstRect ? `x=${Math.round(clienteFirstRect.x)} px` : undefined}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridOffsetXMm: val }))
+              }
+            />
+            <NumericSliderRow
+              label="Deslocamento Y da grade"
+              unit="mm"
+              value={config.gridOffsetYMm}
+              min={-15}
+              max={15}
+              step={0.1}
+              decimals={2}
+              subLabel={clienteFirstRect ? `y=${Math.round(clienteFirstRect.y)} px` : undefined}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({ ...prev, gridOffsetYMm: val }))
+              }
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  gridOffsetXMm: 0,
+                  gridOffsetYMm: 0,
+                }))
+              }
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-zinc-100 bg-[#1A1F28] hover:bg-[#232A36] border border-[#2F3746] rounded-lg transition-colors cursor-pointer"
+            >
+              <AlignCenter className="w-3.5 h-3.5 text-amber-400" />
+              <span>Centralizar na folha</span>
+            </button>
           </>
         ) : (
           <>
@@ -1176,7 +2051,11 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
         <div className="space-y-1.5 pt-1">
           <span className="text-xs font-medium text-zinc-300 block">
-            {isPolaroid ? 'Linhas de guia / corte do quadro' : 'Linhas de corte finas'}
+            {isPolaroid
+              ? 'Linhas de guia / corte do quadro'
+              : isBolaNatal
+                ? 'Guias de corte (círculos)'
+                : 'Linhas de corte finas'}
           </span>
           <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
             {(
@@ -1395,34 +2274,43 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         onToggle={() => toggle('presets')}
       >
         {/* Orientation */}
-        <div className="space-y-1.5">
-          <span className="text-xs font-medium text-zinc-300 block">
-            Orientação da folha (300 ppcm)
-          </span>
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
-            {(
-              [
-                ['portrait', `Retrato ${dims.portraitCmLabel}`],
-                ['landscape', `Paisagem ${dims.landscapeCmLabel}`],
-              ] as [Orientation, string][]
-            ).map(([ori, label]) => (
-              <button
-                key={ori}
-                type="button"
-                onClick={() =>
-                  onChangeConfig((prev) => ({ ...prev, orientation: ori }))
-                }
-                className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  config.orientation === ori
-                    ? 'bg-amber-500 text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+        {isFixedPortraitMode ? (
+          <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 flex items-center justify-between text-xs">
+            <span className="text-zinc-400">Folha fixa (300 ppcm)</span>
+            <span className="font-mono font-medium text-amber-300">
+              Retrato 10×15 · 3000×4500 px
+            </span>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-zinc-300 block">
+              Orientação da folha (300 ppcm)
+            </span>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
+              {(
+                [
+                  ['portrait', `Retrato ${dims.portraitCmLabel}`],
+                  ['landscape', `Paisagem ${dims.landscapeCmLabel}`],
+                ] as [Orientation, string][]
+              ).map(([ori, label]) => (
+                <button
+                  key={ori}
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({ ...prev, orientation: ori }))
+                  }
+                  className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    config.orientation === ori
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Sheet background color */}
         <div className="flex items-center justify-between gap-3">

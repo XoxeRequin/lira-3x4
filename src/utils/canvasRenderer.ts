@@ -1,15 +1,22 @@
 import JSZip from 'jszip';
 import {
+  BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_SIZE_CM,
+  ChaveiroBulkItem,
   EditorMode,
   getModeGridSpec,
   getSheetDimensions,
   LayoutConfig,
+  PHOTO_3X4_H,
+  PHOTO_3X4_W,
   PolaroidBulkExportProgress,
   PolaroidBulkItem,
   PPCM,
   PPMM,
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
+  SHEET_PORTRAIT_H,
+  SHEET_PORTRAIT_W,
 } from '../types/layout';
 import { ensureGoogleFontLoaded } from './googleFonts';
 
@@ -27,6 +34,51 @@ export interface ComputedSheetGeometry {
   miniBorderPx: number;
 }
 
+export interface BolaNatalMetrics {
+  sizePx: number;
+  sizeCm: number;
+  gapPx: number;
+  gapCm: number;
+  maxGapPx: number;
+  maxGapCm: number;
+  x: number;
+  y1: number;
+  y2: number;
+  marginPx: number;
+  marginCm: number;
+}
+
+export function computeBolaNatalMetrics(
+  rawSizeCm: number,
+  rawGapCm: number
+): BolaNatalMetrics {
+  const safeSizeCm = Math.max(
+    BOLA_NATAL_MIN_SIZE_CM,
+    Math.min(BOLA_NATAL_MAX_SIZE_CM, Number.isFinite(rawSizeCm) ? rawSizeCm : 6.5)
+  );
+  const sizePx = Math.round(safeSizeCm * PPCM);
+  const maxGapPx = Math.max(0, SHEET_PORTRAIT_H - 2 * sizePx);
+  const rawGapPx = Math.round((Number.isFinite(rawGapCm) ? rawGapCm : 0) * PPCM);
+  const gapPx = Math.max(0, Math.min(maxGapPx, rawGapPx));
+  const x = (SHEET_PORTRAIT_W - sizePx) / 2;
+  const y1 = (SHEET_PORTRAIT_H - (2 * sizePx + gapPx)) / 2;
+  const y2 = y1 + sizePx + gapPx;
+
+  return {
+    sizePx,
+    sizeCm: sizePx / PPCM,
+    gapPx,
+    gapCm: gapPx / PPCM,
+    maxGapPx,
+    maxGapCm: maxGapPx / PPCM,
+    x,
+    y1,
+    y2,
+    marginPx: y1,
+    marginCm: y1 / PPCM,
+  };
+}
+
 export function computeSheetGeometry(
   config: LayoutConfig,
   mode: EditorMode = '3x4_cal'
@@ -40,6 +92,48 @@ export function computeSheetGeometry(
     const y = Math.round((SHEET_POLAROID_H - sizePx) / 2);
     return {
       photoRects: [{ x, y, w: sizePx, h: sizePx }],
+      calendarRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniBorderPx: 0,
+    };
+  }
+
+  if (mode === 'bola_natal') {
+    const m = computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm);
+    return {
+      photoRects: [
+        { x: m.x, y: m.y1, w: m.sizePx, h: m.sizePx },
+        { x: m.x, y: m.y2, w: m.sizePx, h: m.sizePx },
+      ],
+      calendarRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniBorderPx: 0,
+    };
+  }
+
+  if (mode === '3x4_cliente') {
+    const gapX = Math.max(0, Math.round(config.gridGapHMm * PPMM));
+    const gapY = Math.max(0, Math.round(config.gridGapVMm * PPMM));
+    const totalW = 3 * PHOTO_3X4_W + 2 * gapX;
+    const totalH = 3 * PHOTO_3X4_H + 2 * gapY;
+    const baseX = Math.round((SHEET_PORTRAIT_W - totalW) / 2);
+    const baseY = Math.round((SHEET_PORTRAIT_H - totalH) / 2);
+    const startX = baseX + Math.round(config.gridOffsetXMm * PPMM);
+    const startY = baseY + Math.round(config.gridOffsetYMm * PPMM);
+
+    const photoRects: PixelRect[] = [];
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 3; col++) {
+        photoRects.push({
+          x: startX + col * (PHOTO_3X4_W + gapX),
+          y: startY + row * (PHOTO_3X4_H + gapY),
+          w: PHOTO_3X4_W,
+          h: PHOTO_3X4_H,
+        });
+      }
+    }
+    return {
+      photoRects,
       calendarRect: { x: 0, y: 0, w: 0, h: 0 },
       miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
       miniBorderPx: 0,
@@ -151,10 +245,83 @@ function drawImageContainWhite(
 }
 
 /**
- * Draws a photo into a 1:1 Polaroid square using crop zoom & pan offset,
- * filling any exposed edges with white (#FFFFFF) just like PolaroidCropModal.
+ * Returns the exact zoom factor (relative to contain-fit = 1.0) that fills
+ * a target aspect box (targetW × targetH) completely with zero white borders (cover).
  */
-function drawImageWithSquareTransform(
+export function getAspectCoverZoom(
+  srcW: number,
+  srcH: number,
+  targetW: number,
+  targetH: number
+): number {
+  if (!srcW || !srcH || !targetW || !targetH) return 1;
+  const containScale = Math.min(targetW / srcW, targetH / srcH);
+  const coverScale = Math.max(targetW / srcW, targetH / srcH);
+  return coverScale / containScale;
+}
+
+/**
+ * Returns the exact zoom factor (relative to contain-fit = 1.0) that fills
+ * the 1:1 square completely with zero white borders (cover).
+ */
+export function getSquareCoverZoom(srcW: number, srcH: number): number {
+  return getAspectCoverZoom(srcW, srcH, 1, 1);
+}
+
+/**
+ * Clamps normalized crop offsets (relative to boxW / boxH) so any axis with
+ * white borders (scaled <= box) is strictly locked at 0 (symmetric borders),
+ * and any overflowing axis (scaled > box) stays strictly within [-max, +max]
+ * where max = (scaled - box) / 2.
+ */
+export function clampAspectCropOffset(
+  srcW: number,
+  srcH: number,
+  targetW: number,
+  targetH: number,
+  zoom: number,
+  offset: { x: number; y: number }
+): { x: number; y: number } {
+  if (!srcW || !srcH || !targetW || !targetH || !Number.isFinite(zoom) || zoom <= 0) {
+    return { x: 0, y: 0 };
+  }
+  const containScale = Math.min(targetW / srcW, targetH / srcH);
+  const normW = (srcW * containScale * zoom) / targetW;
+  const normH = (srcH * containScale * zoom) / targetH;
+
+  const eps = 1e-6;
+  let x = 0;
+  if (normW > 1 + eps) {
+    const maxX = (normW - 1) / 2;
+    x = Math.max(-maxX, Math.min(maxX, offset.x));
+  }
+
+  let y = 0;
+  if (normH > 1 + eps) {
+    const maxY = (normH - 1) / 2;
+    y = Math.max(-maxY, Math.min(maxY, offset.y));
+  }
+
+  return { x, y };
+}
+
+/**
+ * Clamps normalized square-crop offsets (backward-compatible 1:1 wrapper).
+ */
+export function clampSquareCropOffset(
+  srcW: number,
+  srcH: number,
+  zoom: number,
+  offset: { x: number; y: number }
+): { x: number; y: number } {
+  return clampAspectCropOffset(srcW, srcH, 1, 1, zoom, offset);
+}
+
+/**
+ * Draws a photo into a target rect (1:1 or 3:4) using clamped crop zoom & pan offset,
+ * filling any exposed edges with white (#FFFFFF) identically to PolaroidCropModal.
+ */
+export function drawImageWithAspectTransform(
   ctx: CanvasRenderingContext2D,
   img: CanvasImageSource,
   srcW: number,
@@ -167,6 +334,8 @@ function drawImageWithSquareTransform(
   offset: { x: number; y: number }
 ) {
   if (!srcW || !srcH || dw <= 0 || dh <= 0) return;
+  const clamped = clampAspectCropOffset(srcW, srcH, dw, dh, zoom, offset);
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(dx, dy, dw, dh);
@@ -174,11 +343,11 @@ function drawImageWithSquareTransform(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(dx, dy, dw, dh);
 
-  const baseScale = dw / Math.max(srcW, srcH);
-  const drawW = srcW * baseScale * zoom;
-  const drawH = srcH * baseScale * zoom;
-  const imgX = dx + (dw - drawW) / 2 + offset.x * dw;
-  const imgY = dy + (dh - drawH) / 2 + offset.y * dh;
+  const containScale = Math.min(dw / srcW, dh / srcH);
+  const drawW = srcW * containScale * zoom;
+  const drawH = srcH * containScale * zoom;
+  const imgX = dx + (dw - drawW) / 2 + clamped.x * dw;
+  const imgY = dy + (dh - drawH) / 2 + clamped.y * dh;
 
   ctx.drawImage(img, imgX, imgY, drawW, drawH);
   ctx.restore();
@@ -330,6 +499,10 @@ export interface RenderOptions {
   photoImg: CanvasImageSource | null;
   polaroidCroppedImg?: CanvasImageSource | null;
   polaroidCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
+  clientePhotoBImg?: CanvasImageSource | null;
+  clientePhotoBCroppedImg?: CanvasImageSource | null;
+  clientePhotoBTransform?: { zoom: number; offset: { x: number; y: number } } | null;
+  clienteSwapCounts?: boolean;
   calendarImg: CanvasImageSource | null;
   isExport: boolean;
   isDraggingMini?: boolean;
@@ -361,6 +534,10 @@ export function renderSheetToCanvas(
     photoImg,
     polaroidCroppedImg,
     polaroidCropTransform,
+    clientePhotoBImg = null,
+    clientePhotoBCroppedImg = null,
+    clientePhotoBTransform = null,
+    clienteSwapCounts = config.clienteSwapCounts,
     calendarImg,
     isExport,
     isDraggingMini,
@@ -368,8 +545,12 @@ export function renderSheetToCanvas(
     renderScale = 1,
   } = options;
 
-  const isLandscape = config.orientation === 'landscape';
   const isPolaroid = mode === 'polaroid';
+  const isBolaNatal = mode === 'bola_natal';
+  const isCliente = mode === '3x4_cliente';
+  const isChaveiro = isCliente && Boolean(config.clienteChaveiroMode);
+  const isCropMode = isPolaroid || isBolaNatal || isCliente;
+  const isLandscape = !isBolaNatal && !isCliente && config.orientation === 'landscape';
   const hasCalendar = mode === '3x4_cal';
   const spec = getModeGridSpec(mode);
   const dims = getSheetDimensions(mode, config.orientation);
@@ -403,57 +584,75 @@ export function renderSheetToCanvas(
   }
 
   const geom = computeSheetGeometry(config, mode);
+  // In Chaveiro mode: default A gets 5 (indices 0..4), B gets 4 (indices 5..8); when swapped, A gets 4 (0..3), B gets 5 (4..8)
+  const slotACount = clienteSwapCounts ? 4 : 5;
 
-  // 2. Photo grid (or single square photo for Polaroid 9x12)
+  // 2. Photo grid (or square/3:4 photo(s))
   geom.photoRects.forEach((rect, idx) => {
-    const activePolaroidImg = isPolaroid ? polaroidCroppedImg || photoImg : photoImg;
+    const isSlotB = isChaveiro && idx >= slotACount;
+    const rawSlotImg = isSlotB ? clientePhotoBImg : photoImg;
+    const croppedSlotImg = isSlotB ? clientePhotoBCroppedImg : polaroidCroppedImg;
+    const transformSlot = isSlotB ? clientePhotoBTransform : polaroidCropTransform;
+    const activePhotoImg = isCropMode ? croppedSlotImg || rawSlotImg : photoImg;
 
-    if (activePolaroidImg) {
-      const { w, h } = getSourceDimensions(activePolaroidImg);
-      if (isPolaroid && polaroidCroppedImg) {
-        drawImageCover(ctx, polaroidCroppedImg, w, h, rect.x, rect.y, rect.w, rect.h);
-      } else if (isPolaroid && polaroidCropTransform) {
-        drawImageWithSquareTransform(
+    if (activePhotoImg) {
+      const { w, h } = getSourceDimensions(activePhotoImg);
+      if (isCropMode && croppedSlotImg) {
+        drawImageCover(ctx, croppedSlotImg, w, h, rect.x, rect.y, rect.w, rect.h);
+      } else if (isCropMode && transformSlot) {
+        drawImageWithAspectTransform(
           ctx,
-          activePolaroidImg,
+          activePhotoImg,
           w,
           h,
           rect.x,
           rect.y,
           rect.w,
           rect.h,
-          polaroidCropTransform.zoom,
-          polaroidCropTransform.offset
+          transformSlot.zoom,
+          transformSlot.offset
         );
-      } else if (isPolaroid) {
-        drawImageContainWhite(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
+      } else if (isCropMode) {
+        drawImageContainWhite(ctx, activePhotoImg, w, h, rect.x, rect.y, rect.w, rect.h);
       } else {
-        drawImageCover(ctx, activePolaroidImg, w, h, rect.x, rect.y, rect.w, rect.h);
+        drawImageCover(ctx, activePhotoImg, w, h, rect.x, rect.y, rect.w, rect.h);
       }
     } else if (!isExport) {
       ctx.save();
-      ctx.fillStyle = '#F3F4F6';
+      ctx.fillStyle = isSlotB ? '#FEF3C7' : '#F3F4F6';
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.strokeStyle = '#CBD5E1';
+      ctx.strokeStyle = isSlotB ? '#F59E0B' : '#CBD5E1';
       ctx.lineWidth = 4;
       ctx.setLineDash([18, 14]);
       ctx.strokeRect(rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4);
       ctx.setLineDash([]);
 
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = isSlotB ? '#92400E' : '#64748B';
       ctx.font = '600 58px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(
-        isPolaroid ? 'Foto Polaroid 1:1' : `Foto ${spec.labelShort} #${idx + 1}`,
+        isPolaroid
+          ? 'Foto Polaroid 1:1'
+          : isBolaNatal
+            ? `Bola de Natal #${idx + 1}`
+            : isChaveiro
+              ? isSlotB
+                ? 'Foto B (3×4)'
+                : 'Foto A (3×4)'
+              : isCliente
+                ? `3×4 Cliente #${idx + 1}`
+                : `Foto ${spec.labelShort} #${idx + 1}`,
         rect.x + rect.w / 2,
         rect.y + rect.h / 2 - 38
       );
 
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = isSlotB ? '#B45309' : '#94A3B8';
       ctx.font = '500 36px "JetBrains Mono", monospace';
       ctx.fillText(
-        `${rect.w} × ${rect.h} px`,
+        isBolaNatal
+          ? `Ø ${(rect.w / PPCM).toFixed(2).replace('.', ',')} cm · ${rect.w} px`
+          : `${rect.w} × ${rect.h} px`,
         rect.x + rect.w / 2,
         rect.y + rect.h / 2 + 30
       );
@@ -466,7 +665,7 @@ export function renderSheetToCanvas(
     drawPolaroidCaption(ctx, config, geom.photoRects[0], isExport);
   }
 
-  // 4. Cut / frame lines around the photos
+  // 4. Cut / frame lines around the photos (inscribed circles for Bola de Natal)
   const shouldDrawCutLines =
     config.cutLinesMode === 'both' || (!isExport && config.cutLinesMode === 'preview');
 
@@ -474,9 +673,20 @@ export function renderSheetToCanvas(
     ctx.save();
     ctx.strokeStyle = isExport ? 'rgba(120, 120, 120, 0.45)' : 'rgba(15, 23, 42, 0.45)';
     ctx.lineWidth = isExport ? 2 : 3;
-    geom.photoRects.forEach((rect) => {
-      ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
-    });
+    if (isBolaNatal) {
+      geom.photoRects.forEach((rect) => {
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        const r = rect.w / 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    } else {
+      geom.photoRects.forEach((rect) => {
+        ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+      });
+    }
     ctx.restore();
   }
 
@@ -773,7 +983,11 @@ export function formatExportFilename(
         ? '5x7_10x15'
         : mode === 'polaroid'
           ? 'polaroid_9x12'
-          : '3x4_calendario';
+          : mode === 'bola_natal'
+            ? 'bola_natal_10x15'
+            : mode === '3x4_cliente'
+              ? '3x4_cliente_10x15'
+              : '3x4_calendario';
   return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}.jpg`;
 }
 
@@ -790,6 +1004,8 @@ export function exportSheetAsJpeg(options: {
   config: LayoutConfig;
   photoImg: CanvasImageSource | null;
   polaroidCroppedImg?: CanvasImageSource | null;
+  clientePhotoBImg?: CanvasImageSource | null;
+  clientePhotoBCroppedImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
 }): { filename: string; bytes: number; width: number; height: number } {
   const offscreen = document.createElement('canvas');
@@ -798,6 +1014,8 @@ export function exportSheetAsJpeg(options: {
     config: options.config,
     photoImg: options.photoImg,
     polaroidCroppedImg: options.polaroidCroppedImg,
+    clientePhotoBImg: options.clientePhotoBImg,
+    clientePhotoBCroppedImg: options.clientePhotoBCroppedImg,
     calendarImg: options.calendarImg,
     isExport: true,
   });
@@ -900,6 +1118,175 @@ export async function exportPolaroidBulkAsZip(options: {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const zipFilename = `polaroid_lote_9x12_${now.getFullYear()}-${pad(
+    now.getMonth() + 1
+  )}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.zip`;
+
+  const blobUrl = URL.createObjectURL(zipBlob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = zipFilename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+
+  return {
+    filename: zipFilename,
+    bytes: zipBlob.size,
+    width: offscreen.width,
+    height: offscreen.height,
+    count: items.length,
+  };
+}
+
+export async function exportBolaNatalBulkAsZip(options: {
+  items: PolaroidBulkItem[];
+  baseConfig: LayoutConfig;
+  onProgress?: (progress: PolaroidBulkExportProgress) => void;
+}): Promise<{
+  filename: string;
+  bytes: number;
+  width: number;
+  height: number;
+  count: number;
+}> {
+  const { items, baseConfig, onProgress } = options;
+  if (items.length === 0) {
+    throw new Error('Nenhuma folha Bola de Natal no lote para exportar.');
+  }
+
+  const zip = new JSZip();
+  const offscreen = document.createElement('canvas');
+  const digits = Math.max(2, String(items.length).length);
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    onProgress?.({ current: i + 1, total: items.length, phase: 'rendering' });
+
+    renderSheetToCanvas(offscreen, {
+      mode: 'bola_natal',
+      config: { ...baseConfig, orientation: 'portrait' },
+      photoImg: item.sourceImg,
+      polaroidCropTransform: {
+        zoom: item.cropZoom,
+        offset: item.cropOffset,
+      },
+      calendarImg: null,
+      isExport: true,
+    });
+
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      offscreen.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error(`Falha ao gerar JPEG ${i + 1}`))),
+        'image/jpeg',
+        1.0
+      );
+    });
+
+    const entryName = `bola_natal_${String(i + 1).padStart(digits, '0')}.jpg`;
+    zip.file(entryName, jpegBlob);
+
+    await new Promise((resolve) => setTimeout(resolve, 12));
+  }
+
+  onProgress?.({ current: items.length, total: items.length, phase: 'zipping' });
+  const zipBlob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'STORE',
+  });
+
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const zipFilename = `bola_natal_lote_10x15_${now.getFullYear()}-${pad(
+    now.getMonth() + 1
+  )}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.zip`;
+
+  const blobUrl = URL.createObjectURL(zipBlob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = zipFilename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+
+  return {
+    filename: zipFilename,
+    bytes: zipBlob.size,
+    width: offscreen.width,
+    height: offscreen.height,
+    count: items.length,
+  };
+}
+
+export async function exportChaveiroBulkAsZip(options: {
+  items: ChaveiroBulkItem[];
+  baseConfig: LayoutConfig;
+  onProgress?: (progress: PolaroidBulkExportProgress) => void;
+}): Promise<{
+  filename: string;
+  bytes: number;
+  width: number;
+  height: number;
+  count: number;
+}> {
+  const { items, baseConfig, onProgress } = options;
+  if (items.length === 0) {
+    throw new Error('Nenhuma folha Chaveiro no lote para exportar.');
+  }
+
+  const zip = new JSZip();
+  const offscreen = document.createElement('canvas');
+  const digits = Math.max(2, String(items.length).length);
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    onProgress?.({ current: i + 1, total: items.length, phase: 'rendering' });
+
+    renderSheetToCanvas(offscreen, {
+      mode: '3x4_cliente',
+      config: {
+        ...baseConfig,
+        orientation: 'portrait',
+        clienteChaveiroMode: true,
+        clienteSwapCounts: item.swapCounts,
+      },
+      photoImg: item.photoA ? item.photoA.sourceImg : null,
+      polaroidCropTransform: item.photoA
+        ? { zoom: item.photoA.cropZoom, offset: item.photoA.cropOffset }
+        : undefined,
+      clientePhotoBImg: item.photoB ? item.photoB.sourceImg : null,
+      clientePhotoBTransform: item.photoB
+        ? { zoom: item.photoB.cropZoom, offset: item.photoB.cropOffset }
+        : undefined,
+      clienteSwapCounts: item.swapCounts,
+      calendarImg: null,
+      isExport: true,
+    });
+
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      offscreen.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error(`Falha ao gerar JPEG ${i + 1}`))),
+        'image/jpeg',
+        1.0
+      );
+    });
+
+    const entryName = `chaveiro_${String(i + 1).padStart(digits, '0')}.jpg`;
+    zip.file(entryName, jpegBlob);
+
+    await new Promise((resolve) => setTimeout(resolve, 12));
+  }
+
+  onProgress?.({ current: items.length, total: items.length, phase: 'zipping' });
+  const zipBlob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'STORE',
+  });
+
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const zipFilename = `chaveiro_lote_10x15_${now.getFullYear()}-${pad(
     now.getMonth() + 1
   )}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.zip`;
 

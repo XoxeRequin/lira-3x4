@@ -3,8 +3,8 @@ import { FAVICON_DATA_URI, LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
 /**
  * Generates a 100% self-contained single-file HTML application
  * (embedded CSS, embedded hardcoded Lira logo & favicon Base64, embedded 2027.png Base64,
- * and vanilla JS with zero external dependencies) supporting all 4 modes offline:
- * 3x4 + Calendário, 5x5, 5x7, and Polaroid 9x12.
+ * and vanilla JS with zero external dependencies) supporting all 6 modes offline:
+ * 3x4 + Calendário, 5x5, 5x7, Polaroid 9x12, Bola de Natal 10x15, and 3x4 (enviado pelo cliente).
  */
 export function buildStandaloneOfflineHtml(options: {
   defaultCalendarDataUrl?: string | null;
@@ -26,7 +26,7 @@ export function buildStandaloneOfflineHtml(options: {
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Architects+Daughter&family=Bad+Script&family=Caveat:wght@500;700&family=Covered+By+Your+Grace&family=Dancing+Script&family=Gloria+Hallelujah&family=Gochi+Hand&family=Homemade+Apple&family=Indie+Flower&family=Kalam&family=Noto+Color+Emoji&family=Pacifico&family=Patrick+Hand&family=Permanent+Marker&family=Reenie+Beanie&family=Satisfy&family=Shadows+Into+Light&display=swap" rel="stylesheet" />
-<title>Lira Lab — Montagem 3×4, 5×5, 5×7 e Polaroid (300 ppcm)</title>
+<title>Lira Lab — Montagem 3×4, 5×5, 5×7, Polaroid, Bola de Natal e 3×4 Cliente (300 ppcm)</title>
 <style>
   :root {
     --bg: #0B0D10;
@@ -198,6 +198,14 @@ export function buildStandaloneOfflineHtml(options: {
   }
   .crop-box canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   .crop-box canvas:active { cursor: grabbing; }
+  .crop-box canvas.locked { cursor: default; }
+  .crop-mode-btn.active {
+    background: rgba(245, 158, 11, 0.2);
+    color: #FDE68A;
+    border-color: rgba(251, 191, 36, 0.7);
+    box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+    font-weight: 700;
+  }
   .crop-grid {
     position: absolute; inset: 0; pointer-events: none;
     background-image: linear-gradient(to right, rgba(15,23,42,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,0.12) 1px, transparent 1px);
@@ -238,6 +246,12 @@ export function buildStandaloneOfflineHtml(options: {
             <button class="mode-item" data-mode="polaroid" type="button">
               <div><strong>Polaroid (Folha 9×12)</strong><span>Folha 9×12 cm · recorte 1:1 e legenda com emojis</span></div>
             </button>
+            <button class="mode-item" data-mode="bola_natal" type="button">
+              <div><strong>Bola de Natal (10×15)</strong><span>2 fotos 1:1 duplicadas (6 / 6,5 / 7 cm) · guia circular</span></div>
+            </button>
+            <button class="mode-item" data-mode="3x4_cliente" type="button">
+              <div><strong>3×4 (enviado pelo cliente)</strong><span>Grade 3×3 (9 fotos) · Modo Chaveiro 5 + 4 · recorte 3:4</span></div>
+            </button>
           </div>
         </div>
       </div>
@@ -251,6 +265,13 @@ export function buildStandaloneOfflineHtml(options: {
       <details open>
         <summary>1. Arquivos & Guia</summary>
         <div class="sec-body">
+          <div id="chaveiroToggleBox" style="display:none;background:#0E1116;border:1px solid #262C37;border-radius:8px;padding:10px;">
+            <label style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;cursor:pointer;">
+              <span>Modo Chaveiro (2 fotos: 5 + 4)</span>
+              <input type="checkbox" id="chkChaveiro">
+            </label>
+            <div id="chaveiroHint" style="font-size:11px;color:#9CA3AF;margin-top:4px;line-height:1.3;">Desligado: monta 9 cópias da mesma foto 3×4 na folha 10×15.</div>
+          </div>
           <div class="dropzone" id="photoDrop">
             <strong id="photoLabel">Arraste ou clique para enviar Foto 3×4</strong>
             <div id="photoHint" style="margin-top:4px;font-size:11px;">Preenche as 6 fotos + mini-foto (JPG/PNG/WebP)</div>
@@ -260,6 +281,20 @@ export function buildStandaloneOfflineHtml(options: {
             <button class="btn-sec" id="btnClearPhoto" style="flex:1">Limpar Foto</button>
           </div>
           <button class="btn-amber" id="btnOpenCropSide" style="display:none;width:100%;">Ajustar Recorte 1:1 (Zoom / Borda Branca)</button>
+          <div id="chaveiroBBox" style="display:none;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid #232832;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+              <strong id="photoBTitle">Foto B (4 cópias · 3×4)</strong>
+              <button class="btn-sec" id="btnSwapChaveiro" type="button" style="color:#FCD34D;">Inverter (5 ↔ 4)</button>
+            </div>
+            <div class="dropzone" id="photoBDrop" style="border-color:rgba(245,158,11,0.45);">
+              <strong id="photoBLabel">Enviar Foto B (recorte 3:4)</strong>
+              <div style="margin-top:4px;font-size:11px;">Preenche as cópias restantes da folha</div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn-amber" id="btnCropB" style="flex:1;display:none;">Recortar Foto B (3:4)</button>
+              <button class="btn-sec" id="btnClearB" style="flex:1;">Limpar Foto B</button>
+            </div>
+          </div>
           <div class="cal-box" id="calRowBox">
             <div style="min-width:0;">
               <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="calTitle">2027.png (Padrão Embutido)</div>
@@ -360,9 +395,10 @@ export function buildStandaloneOfflineHtml(options: {
               <input type="range" id="rgOffX" min="-8" max="8" step="0.1">
             </div>
             <div class="row">
-              <div class="row-head"><span id="offYLabel">Deslocamento Y</span><div class="num-wrap"><input type="number" id="inOffY" min="-8" max="45" step="0.1"><span>mm</span></div></div>
-              <input type="range" id="rgOffY" min="-8" max="45" step="0.1">
+              <div class="row-head"><span id="offYLabel">Deslocamento Y</span><div class="num-wrap"><input type="number" id="inOffY" min="-15" max="45" step="0.1"><span>mm</span></div></div>
+              <input type="range" id="rgOffY" min="-15" max="45" step="0.1">
             </div>
+            <button class="btn-sec" id="btnCenterGrid" type="button" style="display:none;width:100%;">Centralizar na folha</button>
           </div>
 
           <div id="polGridControls" style="display:none;flex-direction:column;gap:12px;">
@@ -373,8 +409,28 @@ export function buildStandaloneOfflineHtml(options: {
             <div id="polGeoInfo" style="background:#0B0D10;border:1px solid #232832;border-radius:7px;padding:8px 10px;font-family:ui-monospace,monospace;font-size:11px;color:#9CA3AF;line-height:1.5;"></div>
           </div>
 
+          <div id="bolaGridControls" style="display:none;flex-direction:column;gap:12px;">
+            <div class="row">
+              <div class="row-head"><span>Tamanhos rápidos (diâmetro)</span></div>
+              <div class="seg" id="bolaPresetSeg">
+                <button type="button" data-bsize="6">6 cm</button>
+                <button type="button" data-bsize="6.5" class="active">6,5 cm</button>
+                <button type="button" data-bsize="7">7 cm</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-head"><span>Tamanho da bola (1:1)</span><div class="num-wrap"><input type="number" id="inBolaSize" min="4" max="7.4" step="0.05"><span>cm</span></div></div>
+              <input type="range" id="rgBolaSize" min="4" max="7.4" step="0.05">
+            </div>
+            <div class="row">
+              <div class="row-head"><span>Distância entre as bolas</span><div class="num-wrap"><input type="number" id="inBolaGap" min="0" max="7" step="0.05"><span>cm</span></div></div>
+              <input type="range" id="rgBolaGap" min="0" max="7" step="0.05">
+            </div>
+            <div id="bolaGeoInfo" style="background:#0B0D10;border:1px solid #232832;border-radius:7px;padding:8px 10px;font-family:ui-monospace,monospace;font-size:11px;color:#9CA3AF;line-height:1.5;"></div>
+          </div>
+
           <div class="row">
-            <div class="row-head"><span>Linhas de guia / corte</span></div>
+            <div class="row-head"><span id="cutLinesLabel">Linhas de guia / corte</span></div>
             <div class="seg" id="cutSeg">
               <button data-cut="off">Desligadas</button>
               <button data-cut="preview" class="active">Só Preview</button>
@@ -458,6 +514,7 @@ export function buildStandaloneOfflineHtml(options: {
         <div style="display:flex;gap:8px;align-items:center;">
           <button class="btn-sec" id="btnQuickGuide">Guia SVG</button>
           <button class="btn-amber" id="btnQuickCrop" style="display:none;">Recortar 1:1</button>
+          <button class="btn-amber" id="btnQuickCropB" style="display:none;">Recortar B (3:4)</button>
           <span id="toolbarHint" style="font-size:12px;color:#9CA3AF;">Arraste a mini-foto diretamente sobre o preview</span>
         </div>
         <span style="font-size:11px;color:#71717A;font-family:ui-monospace,monospace;">Ctrl+Enter / Ctrl+S</span>
@@ -483,19 +540,19 @@ export function buildStandaloneOfflineHtml(options: {
   <div class="modal-card">
     <div class="modal-head">
       <div>
-        <h3>Recorte Quadrado 1:1 (Polaroid)</h3>
+        <h3 id="cropModalTitle">Recorte Quadrado 1:1 (Polaroid)</h3>
         <p>Arraste e dê zoom (áreas vazias ficam em branco #FFFFFF)</p>
       </div>
       <button class="btn-sec" id="btnCropClose">✕</button>
     </div>
     <div class="modal-body">
-      <div class="crop-box">
+      <div class="crop-box" id="cropBox">
         <canvas id="cropCanvas" width="680" height="680"></canvas>
         <div class="crop-grid"></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;width:340px;max-width:100%;">
-        <button class="btn-sec" id="btnCropFit">Encaixar Tudo</button>
-        <button class="btn-sec" id="btnCropFill">Preencher 1:1</button>
+        <button class="btn-sec crop-mode-btn active" id="btnCropFill">Preencher 1:1</button>
+        <button class="btn-sec crop-mode-btn" id="btnCropFit">Encaixar Tudo</button>
       </div>
       <div class="row" style="width:340px;max-width:100%;">
         <div class="row-head"><span>Zoom (In / Out com borda branca)</span><span id="lblCropZoom" style="color:var(--accent);font-family:monospace;">100%</span></div>
@@ -511,6 +568,7 @@ export function buildStandaloneOfflineHtml(options: {
 
 <div class="toast" id="toast"></div>
 <input type="file" id="filePhoto" accept="image/jpeg,image/png,image/webp" hidden>
+<input type="file" id="filePhotoB" accept="image/jpeg,image/png,image/webp" hidden>
 <input type="file" id="fileCal" accept="image/jpeg,image/png,image/webp" hidden>
 
 <script>
@@ -528,18 +586,24 @@ export function buildStandaloneOfflineHtml(options: {
     cutLinesMode: 'preview', calXCm: 87 / 300, calYCm: 2509 / 300,
     calWCm: 2842 / 300, calHCm: 1895 / 300, calKeepAspect: true, calNaturalAspect: 2842 / 1895,
     showMiniPhoto: true, miniXCm: 2171 / 300, miniYCm: 2833 / 300, miniWCm: 676 / 300, miniBorderMm: 0,
-    polaroidPhotoSizeCm: 7.8,
+    polaroidPhotoSizeCm: 7.55,
     polaroidCaption: '', polaroidFont: 'Caveat', polaroidFontSizeMm: 5.5,
-    polaroidTextColor: '#18181B', polaroidCaptionOffsetYMm: 0
+    polaroidTextColor: '#18181B', polaroidCaptionOffsetYMm: 0,
+    bolaSizeCm: 6.5, bolaGapCm: 0.5,
+    clienteChaveiroMode: false, clienteSwapCounts: false
   };
   const BASE_5X5 = Object.assign({}, BASE_3X4, { gridGapHMm: 0, gridGapVMm: 0, showMiniPhoto: false });
   const BASE_5X7 = Object.assign({}, BASE_3X4, { gridGapHMm: 0, gridGapVMm: 0, showMiniPhoto: false });
   const BASE_POL = Object.assign({}, BASE_3X4, { gridGapHMm: 0, gridGapVMm: 0, showMiniPhoto: false });
+  const BASE_BOLA = Object.assign({}, BASE_3X4, { orientation: 'portrait', gridGapHMm: 0, gridGapVMm: 0, showMiniPhoto: false, cutLinesMode: 'preview', bolaSizeCm: 6.5, bolaGapCm: 0.5 });
+  const BASE_CLIENTE = Object.assign({}, BASE_3X4, { orientation: 'portrait', gridGapHMm: 10 / 30, gridGapVMm: 8 / 30, gridOffsetXMm: 0, gridOffsetYMm: 0, showMiniPhoto: false, cutLinesMode: 'preview', clienteChaveiroMode: false, clienteSwapCounts: false });
 
   function defaultsFor(m) {
     if (m === '5x5') return Object.assign({}, BASE_5X5);
     if (m === '5x7') return Object.assign({}, BASE_5X7);
     if (m === 'polaroid') return Object.assign({}, BASE_POL);
+    if (m === 'bola_natal') return Object.assign({}, BASE_BOLA);
+    if (m === '3x4_cliente') return Object.assign({}, BASE_CLIENTE);
     return Object.assign({}, BASE_3X4);
   }
   function loadPresetFor(m) {
@@ -556,7 +620,9 @@ export function buildStandaloneOfflineHtml(options: {
     '3x4_cal': loadPresetFor('3x4_cal'),
     '5x5': loadPresetFor('5x5'),
     '5x7': loadPresetFor('5x7'),
-    'polaroid': loadPresetFor('polaroid')
+    'polaroid': loadPresetFor('polaroid'),
+    'bola_natal': loadPresetFor('bola_natal'),
+    '3x4_cliente': loadPresetFor('3x4_cliente')
   };
 
   const HARDCODED_LOGO_URI = ${safeLogo};
@@ -566,12 +632,16 @@ export function buildStandaloneOfflineHtml(options: {
 
   let photoImg = null;
   let polaroidCropped = null;
+  let clienteACropped = null;
+  let photoBImg = null;
+  let clienteBCropped = null;
   let calendarImg = makeFallbackCal();
   let isCustomCal = false;
   let customCalName = '';
   let dragging = false, dragOffX = 0, dragOffY = 0;
 
   // Crop modal state
+  let cropTarget = 'main'; // 'main' | 'cliente_a' | 'cliente_b'
   let cropZoom = 1, cropOffX = 0, cropOffY = 0, cropDrag = false, cropStartX = 0, cropStartY = 0, cropOrigX = 0, cropOrigY = 0;
 
   const $ = (id) => document.getElementById(id);
@@ -585,7 +655,7 @@ export function buildStandaloneOfflineHtml(options: {
     const pol = m === 'polaroid';
     const pw = pol ? W_POL : W_10X15;
     const ph = pol ? H_POL : H_10X15;
-    const land = ori === 'landscape';
+    const land = (m !== 'bola_natal' && m !== '3x4_cliente') && ori === 'landscape';
     return {
       pw, ph,
       w: land ? ph : pw,
@@ -601,8 +671,22 @@ export function buildStandaloneOfflineHtml(options: {
   function modeSpec(m) {
     if (m === '5x5') return { cols: 2, rows: 2, baseX: 0, baseY: 91, pw: 1500, ph: 1500, label: '5×5 (Folha 10×15)', short: '5×5' };
     if (m === '5x7') return { cols: 2, rows: 2, baseX: 0, baseY: 91, pw: 1500, ph: 2100, label: '5×7 (Folha 10×15)', short: '5×7' };
-    if (m === 'polaroid') return { cols: 1, rows: 1, baseX: 180, baseY: 180, pw: 2340, ph: 2340, label: 'Polaroid (Folha 9×12)', short: 'Polaroid' };
+    if (m === 'polaroid') return { cols: 1, rows: 1, baseX: 218, baseY: 668, pw: 2265, ph: 2265, label: 'Polaroid (Folha 9×12)', short: 'Polaroid' };
+    if (m === 'bola_natal') return { cols: 1, rows: 2, baseX: 525, baseY: 225, pw: 1950, ph: 1950, label: 'Bola de Natal (10×15)', short: 'Bola de Natal' };
+    if (m === '3x4_cliente') return { cols: 3, rows: 3, baseX: 140, baseY: 442, pw: 900, ph: 1200, label: '3×4 (enviado pelo cliente)', short: '3×4 Cliente' };
     return { cols: 3, rows: 2, baseX: 87, baseY: 91, pw: 900, ph: 1200, label: '3×4 + Calendário', short: '3×4' };
+  }
+
+  function bolaMetrics(c) {
+    const safeSzCm = Math.max(4, Math.min(7.4, isFinite(c.bolaSizeCm) ? c.bolaSizeCm : 6.5));
+    const sizePx = Math.round(safeSzCm * PPCM);
+    const maxGapPx = Math.max(0, H_10X15 - 2 * sizePx);
+    const rawGapPx = Math.round((isFinite(c.bolaGapCm) ? c.bolaGapCm : 0) * PPCM);
+    const gapPx = Math.max(0, Math.min(maxGapPx, rawGapPx));
+    const x = (W_10X15 - sizePx) / 2;
+    const y1 = (H_10X15 - (2 * sizePx + gapPx)) / 2;
+    const y2 = y1 + sizePx + gapPx;
+    return { sizePx, sizeCm: sizePx / PPCM, gapPx, gapCm: gapPx / PPCM, maxGapPx, maxGapCm: maxGapPx / PPCM, x, y1, y2, marginPx: y1, marginCm: y1 / PPCM };
   }
 
   function toast(msg) {
@@ -637,11 +721,25 @@ export function buildStandaloneOfflineHtml(options: {
       const py = Math.round((H_POL - sz) / 2);
       return { photos: [{ x: px, y: py, w: sz, h: sz }], cal: { x:0,y:0,w:0,h:0 }, mini: { x:0,y:0,w:0,h:0 }, border: 0 };
     }
+    if (currentMode === 'bola_natal') {
+      const bm = bolaMetrics(c);
+      return {
+        photos: [
+          { x: bm.x, y: bm.y1, w: bm.sizePx, h: bm.sizePx },
+          { x: bm.x, y: bm.y2, w: bm.sizePx, h: bm.sizePx }
+        ],
+        cal: { x:0,y:0,w:0,h:0 }, mini: { x:0,y:0,w:0,h:0 }, border: 0
+      };
+    }
     const s = modeSpec(currentMode);
-    const sx = s.baseX + Math.round(c.gridOffsetXMm * PPMM);
-    const sy = s.baseY + Math.round(c.gridOffsetYMm * PPMM);
     const gx = Math.round(c.gridGapHMm * PPMM);
     const gy = Math.round(c.gridGapVMm * PPMM);
+    const totalW = s.cols * s.pw + Math.max(0, s.cols - 1) * gx;
+    const totalH = s.rows * s.ph + Math.max(0, s.rows - 1) * gy;
+    const dynBaseX = currentMode === '3x4_cliente' ? Math.round((W_10X15 - totalW) / 2) : s.baseX;
+    const dynBaseY = currentMode === '3x4_cliente' ? Math.round((H_10X15 - totalH) / 2) : s.baseY;
+    const sx = dynBaseX + Math.round(c.gridOffsetXMm * PPMM);
+    const sy = dynBaseY + Math.round(c.gridOffsetYMm * PPMM);
     const photos = [];
     for (let r = 0; r < s.rows; r++) {
       for (let col = 0; col < s.cols; col++) {
@@ -748,7 +846,11 @@ export function buildStandaloneOfflineHtml(options: {
     const c = cfg();
     const s = modeSpec(currentMode);
     const d = sheetDims(currentMode, c.orientation);
-    const land = c.orientation === 'landscape';
+    const land = (currentMode !== 'bola_natal' && currentMode !== '3x4_cliente') && c.orientation === 'landscape';
+    const isSq = currentMode === 'polaroid' || currentMode === 'bola_natal';
+    const isCli = currentMode === '3x4_cliente';
+    const isChv = isCli && c.clienteChaveiroMode;
+    const aCount = c.clienteSwapCounts ? 4 : 5;
     if (target.width !== d.w) target.width = d.w;
     if (target.height !== d.h) target.height = d.h;
     const ctx = target.getContext('2d');
@@ -758,16 +860,26 @@ export function buildStandaloneOfflineHtml(options: {
     if (land) { ctx.translate(0, d.h); ctx.rotate(-Math.PI / 2); }
     const g = geom();
     g.photos.forEach((r, i) => {
-      const imgToDraw = currentMode === 'polaroid' ? (polaroidCropped || photoImg) : photoImg;
+      const isSlotB = isChv && i >= aCount;
+      const rawImg = isSlotB ? photoBImg : photoImg;
+      const croppedImg = isSq ? polaroidCropped : isCli ? (isSlotB ? clienteBCropped : clienteACropped) : null;
+      const imgToDraw = croppedImg || rawImg;
       if (imgToDraw) {
-        if (currentMode === 'polaroid' && !polaroidCropped) drawContainWhite(ctx, imgToDraw, r.x, r.y, r.w, r.h);
+        if ((isSq || isCli) && !croppedImg) drawContainWhite(ctx, imgToDraw, r.x, r.y, r.w, r.h);
         else drawCover(ctx, imgToDraw, r.x, r.y, r.w, r.h);
       } else if (!isExport) {
-        ctx.fillStyle = '#F3F4F6'; ctx.fillRect(r.x, r.y, r.w, r.h);
-        ctx.strokeStyle = '#CBD5E1'; ctx.lineWidth = 4; ctx.setLineDash([16, 12]);
+        ctx.fillStyle = isSlotB ? '#FEF3C7' : '#F3F4F6'; ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = isSlotB ? '#F59E0B' : '#CBD5E1'; ctx.lineWidth = 4; ctx.setLineDash([16, 12]);
         ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4); ctx.setLineDash([]);
-        ctx.fillStyle = '#64748B'; ctx.font = 'bold 52px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(currentMode === 'polaroid' ? 'Foto Polaroid 1:1' : 'Foto ' + s.short + ' #' + (i + 1), r.x + r.w / 2, r.y + r.h / 2);
+        ctx.fillStyle = isSlotB ? '#B45309' : '#64748B'; ctx.font = 'bold 52px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const txt = currentMode === 'polaroid'
+          ? 'Foto Polaroid 1:1'
+          : currentMode === 'bola_natal'
+            ? ('Bola de Natal #' + (i + 1))
+            : isChv
+              ? (isSlotB ? ('Foto B #' + (i - aCount + 1)) : ('Foto A #' + (i + 1)))
+              : ('Foto ' + s.short + ' #' + (i + 1));
+        ctx.fillText(txt, r.x + r.w / 2, r.y + r.h / 2);
       }
     });
     if (currentMode === 'polaroid' && g.photos[0]) {
@@ -776,7 +888,15 @@ export function buildStandaloneOfflineHtml(options: {
     if (c.cutLinesMode === 'both' || (!isExport && c.cutLinesMode === 'preview')) {
       ctx.strokeStyle = isExport ? 'rgba(120,120,120,0.45)' : 'rgba(15,23,42,0.45)';
       ctx.lineWidth = isExport ? 2 : 3;
-      g.photos.forEach(r => ctx.strokeRect(r.x, r.y, r.w, r.h));
+      if (currentMode === 'bola_natal') {
+        g.photos.forEach(r => {
+          ctx.beginPath();
+          ctx.arc(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+      } else {
+        g.photos.forEach(r => ctx.strokeRect(r.x, r.y, r.w, r.h));
+      }
     }
     if (currentMode === '3x4_cal') {
       if (calendarImg) ctx.drawImage(calendarImg, g.cal.x, g.cal.y, g.cal.w, g.cal.h);
@@ -815,6 +935,27 @@ export function buildStandaloneOfflineHtml(options: {
         '<line x1="0" y1="42.52" x2="255.12" y2="42.52" stroke="#F59E0B" stroke-width="0.7" stroke-dasharray="4 2.5"/>' +
         '<rect x="17.01" y="59.53" width="221.1" height="221.1" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" stroke-width="0.8"/>' +
         '<rect x="17.01" y="286" width="221.1" height="48" fill="rgba(245,158,11,0.10)" stroke="#F59E0B" stroke-width="0.7" stroke-dasharray="3 2"/>';
+    } else if (currentMode === 'bola_natal') {
+      const bm = bolaMetrics(cfg());
+      const cx = bm.x + bm.sizePx / 2;
+      const r = bm.sizePx / 2;
+      g.innerHTML =
+        '<rect x="4" y="4" width="2992" height="4492" fill="none" stroke="#94A3B8" stroke-width="6"/>' +
+        '<line x1="1500" y1="0" x2="1500" y2="4500" stroke="#94A3B8" stroke-width="4" stroke-dasharray="24 18"/>' +
+        '<rect x="' + bm.x + '" y="' + bm.y1 + '" width="' + bm.sizePx + '" height="' + bm.sizePx + '" fill="rgba(6,182,212,0.10)" stroke="#06B6D4" stroke-width="6" stroke-dasharray="36 22"/>' +
+        '<circle cx="' + cx + '" cy="' + (bm.y1 + r) + '" r="' + r + '" fill="rgba(245,158,11,0.08)" stroke="#F59E0B" stroke-width="10"/>' +
+        '<rect x="' + bm.x + '" y="' + bm.y2 + '" width="' + bm.sizePx + '" height="' + bm.sizePx + '" fill="rgba(6,182,212,0.10)" stroke="#06B6D4" stroke-width="6" stroke-dasharray="36 22"/>' +
+        '<circle cx="' + cx + '" cy="' + (bm.y2 + r) + '" r="' + r + '" fill="rgba(245,158,11,0.08)" stroke="#F59E0B" stroke-width="10"/>';
+    } else if (currentMode === '3x4_cliente') {
+      const gm = geom();
+      const c = cfg();
+      const aCount = c.clienteSwapCounts ? 4 : 5;
+      let html = '<rect x="4" y="4" width="2992" height="4492" fill="none" stroke="#94A3B8" stroke-width="6"/>';
+      gm.photos.forEach((r, ri) => {
+        const isB = c.clienteChaveiroMode && ri >= aCount;
+        html += '<rect x="' + r.x + '" y="' + r.y + '" width="' + r.w + '" height="' + r.h + '" fill="' + (isB ? 'rgba(245,158,11,0.12)' : 'rgba(6,182,212,0.12)') + '" stroke="' + (isB ? '#F59E0B' : '#06B6D4') + '" stroke-width="6" stroke-dasharray="28 16"/>';
+      });
+      g.innerHTML = html;
     } else {
       g.innerHTML =
         '<rect x="8.25" y="8.57" width="85.04" height="113.39" fill="rgba(6,182,212,0.14)" stroke="#06B6D4" stroke-width="0.7"/>' +
@@ -834,7 +975,12 @@ export function buildStandaloneOfflineHtml(options: {
     const d = sheetDims(currentMode, c.orientation);
     const isCal = currentMode === '3x4_cal';
     const isPol = currentMode === 'polaroid';
-    const land = c.orientation === 'landscape';
+    const isBola = currentMode === 'bola_natal';
+    const isCli = currentMode === '3x4_cliente';
+    const isChv = isCli && c.clienteChaveiroMode;
+    const isFixed = isBola || isCli;
+    const isSq = isPol || isBola;
+    const land = !isFixed && c.orientation === 'landscape';
     const frame = $('sheetFrame');
 
     $('modeBtnLabel').textContent = s.label;
@@ -844,40 +990,77 @@ export function buildStandaloneOfflineHtml(options: {
     $('secCal').style.display = isCal ? 'block' : 'none';
     $('secMini').style.display = isCal ? 'block' : 'none';
     $('secPolaroidCaption').style.display = isPol ? 'block' : 'none';
-    $('stdGridControls').style.display = isPol ? 'none' : 'flex';
+    $('stdGridControls').style.display = isSq ? 'none' : 'flex';
     $('polGridControls').style.display = isPol ? 'flex' : 'none';
+    $('bolaGridControls').style.display = isBola ? 'flex' : 'none';
+    $('chaveiroToggleBox').style.display = isCli ? 'block' : 'none';
+    $('chkChaveiro').checked = !!c.clienteChaveiroMode;
+    $('chaveiroHint').textContent = isChv
+      ? 'Monta ' + (c.clienteSwapCounts ? '4' : '5') + ' cópias da Foto A e ' + (c.clienteSwapCounts ? '5' : '4') + ' da Foto B na folha 10×15.'
+      : 'Desligado: monta 9 cópias da mesma foto 3×4 na folha 10×15.';
+    $('chaveiroBBox').style.display = isChv ? 'flex' : 'none';
+    $('photoBTitle').textContent = 'Foto B (' + (c.clienteSwapCounts ? '5' : '4') + ' cópias · 3×4)';
+    $('btnCropB').style.display = (isChv && photoBImg) ? 'inline-block' : 'none';
+    $('btnCenterGrid').style.display = isCli ? 'block' : 'none';
+    $('oriSeg').style.display = isFixed ? 'none' : 'grid';
     $('toolbarHint').style.display = isCal ? 'inline' : 'none';
-    $('btnOpenCropSide').style.display = (isPol && photoImg) ? 'block' : 'none';
-    $('btnQuickCrop').style.display = (isPol && photoImg) ? 'inline-block' : 'none';
+    $('btnOpenCropSide').style.display = ((isSq || isCli) && photoImg) ? 'block' : 'none';
+    $('btnOpenCropSide').textContent = isChv
+      ? 'Recortar Foto A (3:4)'
+      : isCli
+        ? 'Reajustar Recorte 3:4 (Zoom / Borda Branca)'
+        : 'Ajustar Recorte 1:1 (Zoom / Borda Branca)';
+    $('btnQuickCrop').style.display = ((isSq || isCli) && photoImg) ? 'inline-block' : 'none';
+    $('btnQuickCrop').textContent = isChv ? 'Recortar A (3:4)' : isCli ? 'Recortar 3:4' : 'Recortar 1:1';
+    $('btnQuickCropB').style.display = (isChv && photoBImg) ? 'inline-block' : 'none';
+    $('cutLinesLabel').textContent = isBola ? 'Guias de corte (círculos)' : 'Linhas de guia / corte';
 
     $('gridSummary').textContent = isCal
       ? '2. Grade das 6 Fotos 3×4'
-      : isPol
-        ? '3. Enquadramento 9×12 (EZ Controller)'
-        : '2. Grade das 4 Fotos ' + s.short;
+      : isCli
+        ? '2. Grade das 9 Fotos 3×4 (10×15)'
+        : isPol
+          ? '3. Enquadramento 9×12 (EZ Controller)'
+          : isBola
+            ? '2. Tamanho & Espaçamento (10×15)'
+            : '2. Grade das 4 Fotos ' + s.short;
     $('guideLabel').textContent = isCal
       ? 'Opacidade guia modelo 3x4.svg'
       : isPol
         ? 'Opacidade guia SVG Polaroid 9×12'
         : 'Opacidade guia SVG ' + s.short;
-    $('offYLabel').textContent = isCal ? 'Deslocamento Y' : 'Margem do topo / deslocamento Y';
+    $('offYLabel').textContent = (isCal || isCli) ? 'Deslocamento Y' : 'Margem do topo / deslocamento Y';
     $('btnOriPortrait').textContent = 'Retrato ' + d.pCm;
     $('btnOriLandscape').textContent = 'Paisagem ' + d.lCm;
 
     if (!photoImg) {
-      $('photoLabel').textContent = isPol
-        ? 'Arraste ou clique para recortar 1:1'
-        : 'Arraste ou clique para enviar Foto ' + s.short;
+      $('photoLabel').textContent = isChv
+        ? 'Enviar Foto A (' + (c.clienteSwapCounts ? '4' : '5') + ' cópias · 3×4)'
+        : isCli
+          ? 'Arraste ou clique para recortar 3:4'
+          : isSq
+            ? 'Arraste ou clique para recortar 1:1'
+            : 'Arraste ou clique para enviar Foto ' + s.short;
       $('photoHint').textContent = isCal
         ? 'Preenche as 6 fotos + mini-foto (JPG/PNG/WebP)'
-        : isPol
-          ? 'Abre o recorte quadrado com zoom out e bordas brancas'
-          : 'Preenche as 4 posições ' + s.short + ' (JPG/PNG/WebP)';
+        : isBola
+          ? 'Duplica automaticamente nas 2 bolas de Natal'
+          : isCli
+            ? 'Abre recorte 3:4 com travamento simétrico'
+            : isPol
+              ? 'Abre o recorte quadrado com zoom out e bordas brancas'
+              : 'Preenche as 4 posições ' + s.short + ' (JPG/PNG/WebP)';
     }
 
     updateSvgGuideContent();
 
-    if (land) {
+    if (isFixed) {
+      frame.style.height = 'min(calc(100vh - 180px), 740px)';
+      frame.style.width = 'auto';
+      frame.style.aspectRatio = '2 / 3';
+      $('svgGuide').setAttribute('viewBox', '0 0 3000 4500');
+      $('svgGuideGroup').removeAttribute('transform');
+    } else if (land) {
       frame.style.width = isPol ? 'min(100%, 780px)' : 'min(100%, 820px)';
       frame.style.height = 'auto';
       frame.style.aspectRatio = isPol ? '4 / 3' : '3 / 2';
@@ -900,7 +1083,8 @@ export function buildStandaloneOfflineHtml(options: {
       ['CalX','calXCm',2],['CalY','calYCm',2],['MiniW','miniWCm',2],['MiniX','miniXCm',2],
       ['MiniY','miniYCm',2],['MiniBorder','miniBorderMm',1],
       ['PolSize','polaroidPhotoSizeCm',2],
-      ['PolFontMm','polaroidFontSizeMm',1],['PolCapY','polaroidCaptionOffsetYMm',1]
+      ['PolFontMm','polaroidFontSizeMm',1],['PolCapY','polaroidCaptionOffsetYMm',1],
+      ['BolaSize','bolaSizeCm',2]
     ];
     map.forEach(([id, key, dec]) => {
       $('in' + id).value = Number(c[key]).toFixed(dec);
@@ -915,6 +1099,21 @@ export function buildStandaloneOfflineHtml(options: {
         'Centralização X: ' + px + ' px (' + (px / PPCM).toFixed(2) + ' cm)<br>' +
         'Centralização Y: ' + py + ' px (' + (py / PPCM).toFixed(2) + ' cm)<br>' +
         'Faixa legenda: ' + (bot / PPCM).toFixed(2) + ' cm (' + bot + ' px)';
+    }
+    if (isBola) {
+      const bm = bolaMetrics(c);
+      const maxG = Math.max(0.05, Number(bm.maxGapCm.toFixed(2)));
+      $('inBolaGap').max = String(maxG);
+      $('rgBolaGap').max = String(maxG);
+      $('inBolaGap').value = bm.gapCm.toFixed(2);
+      $('rgBolaGap').value = String(bm.gapCm);
+      document.querySelectorAll('#bolaPresetSeg button').forEach(b => {
+        b.classList.toggle('active', Math.abs(c.bolaSizeCm - parseFloat(b.dataset.bsize)) < 0.01);
+      });
+      $('bolaGeoInfo').innerHTML =
+        'Centralização X: ' + Math.round(bm.x) + ' px (' + (bm.x / PPCM).toFixed(2) + ' cm)<br>' +
+        'Posições Y: y1=' + Math.round(bm.y1) + ' · y2=' + Math.round(bm.y2) + ' px<br>' +
+        'Margens sup/inf: ' + bm.marginCm.toFixed(2).replace('.', ',') + ' cm cada (simétrico)';
     }
     if ($('txtPolCaption').value !== (c.polaroidCaption || '')) {
       $('txtPolCaption').value = c.polaroidCaption || '';
@@ -974,6 +1173,25 @@ export function buildStandaloneOfflineHtml(options: {
   bindPair('PolSize', 'polaroidPhotoSizeCm');
   bindPair('PolFontMm', 'polaroidFontSizeMm');
   bindPair('PolCapY', 'polaroidCaptionOffsetYMm');
+  bindPair('BolaSize', 'bolaSizeCm', (c, n) => {
+    const safeSz = Math.max(4, Math.min(7.4, n));
+    c.bolaSizeCm = safeSz;
+    const maxG = Math.max(0, (H_10X15 - 2 * Math.round(safeSz * PPCM)) / PPCM);
+    c.bolaGapCm = Math.min(c.bolaGapCm, Number(maxG.toFixed(2)));
+  });
+  bindPair('BolaGap', 'bolaGapCm', (c, n) => {
+    const sizePx = Math.round(Math.max(4, Math.min(7.4, c.bolaSizeCm)) * PPCM);
+    const maxG = Math.max(0, (H_10X15 - 2 * sizePx) / PPCM);
+    c.bolaGapCm = Math.max(0, Math.min(maxG, n));
+  });
+  document.querySelectorAll('#bolaPresetSeg button').forEach(b => b.onclick = () => {
+    const sz = parseFloat(b.dataset.bsize);
+    const c = cfg();
+    c.bolaSizeCm = sz;
+    const maxG = Math.max(0, (H_10X15 - 2 * Math.round(sz * PPCM)) / PPCM);
+    c.bolaGapCm = Math.min(c.bolaGapCm, Number(maxG.toFixed(2)));
+    syncUi();
+  });
 
   const PRELOADED_GFONTS = new Set([
     'caveat','patrick hand','indie flower','shadows into light','dancing script','pacifico',
@@ -1059,12 +1277,15 @@ export function buildStandaloneOfflineHtml(options: {
 
   $('chkCalAspect').onchange = e => { cfg().calKeepAspect = e.target.checked; syncUi(); };
   $('chkMini').onchange = e => { cfg().showMiniPhoto = e.target.checked; syncUi(); };
+  $('chkChaveiro').onchange = e => { cfg().clienteChaveiroMode = e.target.checked; syncUi(); };
+  $('btnSwapChaveiro').onclick = () => { cfg().clienteSwapCounts = !cfg().clienteSwapCounts; syncUi(); };
+  $('btnCenterGrid').onclick = () => { cfg().gridOffsetXMm = 0; cfg().gridOffsetYMm = 0; syncUi(); toast('Grade centralizada na folha.'); };
   $('inBgColor').oninput = e => { cfg().sheetBgColor = e.target.value.toUpperCase(); syncUi(); };
   document.querySelectorAll('#cutSeg button').forEach(b => b.onclick = () => { cfg().cutLinesMode = b.dataset.cut; syncUi(); });
   document.querySelectorAll('#oriSeg button').forEach(b => b.onclick = () => { cfg().orientation = b.dataset.ori; syncUi(); });
   $('btnQuickGuide').onclick = () => { const c = cfg(); c.guideOpacity = c.guideOpacity > 0 ? 0 : 45; syncUi(); };
 
-  $('modeBtn').onclick = (e) => { e.stopPropagation(); $('modeWrap').classList.toggle('open'); };
+  $('modeBtn').onclick = (e) => { e.stopPropagation(); $('modeWrap').classList.add('open'); };
   document.querySelectorAll('.mode-item').forEach(b => b.onclick = () => {
     currentMode = b.dataset.mode;
     $('modeWrap').classList.remove('open');
@@ -1075,82 +1296,196 @@ export function buildStandaloneOfflineHtml(options: {
     if (!$('modeWrap').contains(e.target)) $('modeWrap').classList.remove('open');
   });
 
-  // Crop Modal Functions
-  function drawCropTarget(ctx, sz) {
+  // Aspect-Locked Crop Modal Functions (1:1 for Polaroid/Bola de Natal, 3:4 for 3x4_cliente)
+  function isCrop3x4() { return cropTarget === 'cliente_a' || cropTarget === 'cliente_b'; }
+  function getCropImg() { return cropTarget === 'cliente_b' ? photoBImg : photoImg; }
+  function getCropBoxDims() {
+    return isCrop3x4() ? { bw: 510, bh: 680 } : { bw: 680, bh: 680 };
+  }
+  function getCropImgSize() {
+    const img = getCropImg();
+    if (!img) return { sw: 0, sh: 0 };
+    return { sw: img.naturalWidth || img.width, sh: img.naturalHeight || img.height };
+  }
+  function getCropCoverZoom() {
+    const { sw, sh } = getCropImgSize();
+    if (!sw || !sh) return 1;
+    const { bw, bh } = getCropBoxDims();
+    const contain = Math.min(bw / sw, bh / sh);
+    const cover = Math.max(bw / sw, bh / sh);
+    return cover / contain;
+  }
+  function clampCropOffset(zoom, offX, offY) {
+    const { sw, sh } = getCropImgSize();
+    if (!sw || !sh || !isFinite(zoom) || zoom <= 0) return { x: 0, y: 0 };
+    const { bw, bh } = getCropBoxDims();
+    const contain = Math.min(bw / sw, bh / sh);
+    const normW = (sw * contain * zoom) / bw;
+    const normH = (sh * contain * zoom) / bh;
+    const eps = 1e-6;
+    let x = 0, y = 0;
+    if (normW > 1 + eps) {
+      const maxX = (normW - 1) / 2;
+      x = Math.max(-maxX, Math.min(maxX, offX));
+    }
+    if (normH > 1 + eps) {
+      const maxY = (normH - 1) / 2;
+      y = Math.max(-maxY, Math.min(maxY, offY));
+    }
+    return { x, y };
+  }
+  function canPanCrop(zoom) {
+    const { sw, sh } = getCropImgSize();
+    if (!sw || !sh) return false;
+    const { bw, bh } = getCropBoxDims();
+    const contain = Math.min(bw / sw, bh / sh);
+    return (sw * contain * zoom) / bw > 1 + 1e-6 || (sh * contain * zoom) / bh > 1 + 1e-6;
+  }
+  function drawCropTarget(ctx, tw, th) {
     ctx.save();
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, sz, sz);
-    if (photoImg) {
-      const sw = photoImg.naturalWidth || photoImg.width;
-      const sh = photoImg.naturalHeight || photoImg.height;
-      if (sw && sh) {
-        const base = sz / Math.max(sw, sh);
-        const dw = sw * base * cropZoom, dh = sh * base * cropZoom;
-        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(photoImg, (sz - dw) / 2 + cropOffX * sz, (sz - dh) / 2 + cropOffY * sz, dw, dh);
-      }
+    ctx.fillRect(0, 0, tw, th);
+    const img = getCropImg();
+    const { sw, sh } = getCropImgSize();
+    if (img && sw && sh) {
+      const clamped = clampCropOffset(cropZoom, cropOffX, cropOffY);
+      const contain = Math.min(tw / sw, th / sh);
+      const dw = sw * contain * cropZoom, dh = sh * contain * cropZoom;
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, (tw - dw) / 2 + clamped.x * tw, (th - dh) / 2 + clamped.y * th, dw, dh);
     }
     ctx.restore();
   }
   function renderCropPreview() {
-    drawCropTarget(cropCanvas.getContext('2d'), cropCanvas.width);
+    const { bw, bh } = getCropBoxDims();
+    if (cropCanvas.width !== bw || cropCanvas.height !== bh) {
+      cropCanvas.width = bw; cropCanvas.height = bh;
+    }
+    const box = $('cropBox');
+    box.style.aspectRatio = isCrop3x4() ? '3 / 4' : '1 / 1';
+    box.style.width = isCrop3x4() ? '265px' : '340px';
+    const clamped = clampCropOffset(cropZoom, cropOffX, cropOffY);
+    cropOffX = clamped.x;
+    cropOffY = clamped.y;
+    const coverZ = getCropCoverZoom();
+    const maxZ = Math.max(3.5, Number((coverZ + 1.5).toFixed(2)));
+    $('rgCropZoom').max = String(maxZ);
+    drawCropTarget(cropCanvas.getContext('2d'), bw, bh);
     $('lblCropZoom').textContent = Math.round(cropZoom * 100) + '%';
     $('rgCropZoom').value = cropZoom;
+    const isFill = Math.abs(cropZoom - coverZ) < 0.015;
+    const isFit = !isFill && Math.abs(cropZoom - 1) < 0.015;
+    $('btnCropFill').classList.toggle('active', isFill);
+    $('btnCropFit').classList.toggle('active', isFit);
+    cropCanvas.classList.toggle('locked', !canPanCrop(cropZoom));
   }
-  function openCropModal() {
-    if (!photoImg) return;
-    cropZoom = 1; cropOffX = 0; cropOffY = 0;
+  function setCropZoomClamped(nextZ) {
+    const coverZ = getCropCoverZoom();
+    const maxZ = Math.max(3.5, Number((coverZ + 1.5).toFixed(2)));
+    cropZoom = Math.max(0.35, Math.min(maxZ, nextZ));
+    const clamped = clampCropOffset(cropZoom, cropOffX, cropOffY);
+    cropOffX = clamped.x;
+    cropOffY = clamped.y;
+    renderCropPreview();
+  }
+  function openCropModal(target) {
+    cropTarget = target || (currentMode === '3x4_cliente' ? 'cliente_a' : 'main');
+    if (!getCropImg()) return;
+    const ratioLabel = isCrop3x4() ? '3:4' : '1:1';
+    $('cropModalTitle').textContent =
+      cropTarget === 'cliente_a'
+        ? (cfg().clienteChaveiroMode ? 'Recorte 3:4 — Foto A (Chaveiro)' : 'Recorte 3:4 (Enviado pelo cliente)')
+        : cropTarget === 'cliente_b'
+          ? 'Recorte 3:4 — Foto B (Chaveiro)'
+          : currentMode === 'bola_natal'
+            ? 'Recorte Quadrado 1:1 (Bola de Natal)'
+            : 'Recorte Quadrado 1:1 (Polaroid)';
+    $('btnCropFill').textContent = 'Preencher ' + ratioLabel;
+    $('btnCropApply').textContent = 'Aplicar Recorte ' + ratioLabel;
+    cropZoom = getCropCoverZoom(); cropOffX = 0; cropOffY = 0;
     $('cropModal').classList.add('open');
     renderCropPreview();
   }
   function closeCropModal() { $('cropModal').classList.remove('open'); }
 
-  $('btnOpenCropSide').onclick = openCropModal;
-  $('btnQuickCrop').onclick = openCropModal;
+  $('btnOpenCropSide').onclick = () => openCropModal(currentMode === '3x4_cliente' ? 'cliente_a' : 'main');
+  $('btnQuickCrop').onclick = () => openCropModal(currentMode === '3x4_cliente' ? 'cliente_a' : 'main');
+  $('btnQuickCropB').onclick = () => openCropModal('cliente_b');
+  $('btnCropB').onclick = () => openCropModal('cliente_b');
   $('btnCropClose').onclick = closeCropModal;
   $('btnCropCancel').onclick = closeCropModal;
-  $('rgCropZoom').oninput = e => { cropZoom = parseFloat(e.target.value); renderCropPreview(); };
+  $('rgCropZoom').oninput = e => { setCropZoomClamped(parseFloat(e.target.value)); };
   $('btnCropFit').onclick = () => { cropZoom = 1; cropOffX = 0; cropOffY = 0; renderCropPreview(); };
   $('btnCropFill').onclick = () => {
-    if (!photoImg) return;
-    const sw = photoImg.naturalWidth || photoImg.width, sh = photoImg.naturalHeight || photoImg.height;
-    cropZoom = (sw && sh) ? Number((Math.max(sw, sh) / Math.min(sw, sh)).toFixed(2)) : 1;
+    if (!getCropImg()) return;
+    cropZoom = getCropCoverZoom();
     cropOffX = 0; cropOffY = 0; renderCropPreview();
   };
   cropCanvas.onpointerdown = e => {
-    cropDrag = true; cropStartX = e.clientX; cropStartY = e.clientY; cropOrigX = cropOffX; cropOrigY = cropOffY;
+    if (!canPanCrop(cropZoom)) return;
+    const clamped = clampCropOffset(cropZoom, cropOffX, cropOffY);
+    cropDrag = true; cropStartX = e.clientX; cropStartY = e.clientY; cropOrigX = clamped.x; cropOrigY = clamped.y;
     cropCanvas.setPointerCapture(e.pointerId);
   };
   cropCanvas.onpointermove = e => {
     if (!cropDrag) return;
     const r = cropCanvas.getBoundingClientRect();
-    cropOffX = Math.max(-1.2, Math.min(1.2, cropOrigX + (e.clientX - cropStartX) / r.width));
-    cropOffY = Math.max(-1.2, Math.min(1.2, cropOrigY + (e.clientY - cropStartY) / r.height));
+    if (!r.width || !r.height) return;
+    const clamped = clampCropOffset(
+      cropZoom,
+      cropOrigX + (e.clientX - cropStartX) / r.width,
+      cropOrigY + (e.clientY - cropStartY) / r.height
+    );
+    cropOffX = clamped.x;
+    cropOffY = clamped.y;
     renderCropPreview();
   };
   cropCanvas.onpointerup = () => { cropDrag = false; };
   cropCanvas.onwheel = e => {
     e.preventDefault();
-    cropZoom = Number(Math.max(0.35, Math.min(3.5, cropZoom + (e.deltaY < 0 ? 0.08 : -0.08))).toFixed(2));
-    renderCropPreview();
+    setCropZoomClamped(Number((cropZoom + (e.deltaY < 0 ? 0.08 : -0.08)).toFixed(2)));
   };
   $('btnCropApply').onclick = () => {
+    const clamped = clampCropOffset(cropZoom, cropOffX, cropOffY);
+    cropOffX = clamped.x;
+    cropOffY = clamped.y;
     const out = document.createElement('canvas');
-    out.width = 2400; out.height = 2400;
-    drawCropTarget(out.getContext('2d'), 2400);
-    polaroidCropped = out;
+    const outW = isCrop3x4() ? 1800 : 2400;
+    const outH = 2400;
+    out.width = outW; out.height = outH;
+    drawCropTarget(out.getContext('2d'), outW, outH);
+    if (cropTarget === 'cliente_a') {
+      clienteACropped = out;
+      toast('Recorte 3:4 aplicado à Foto A.');
+    } else if (cropTarget === 'cliente_b') {
+      clienteBCropped = out;
+      toast('Recorte 3:4 aplicado à Foto B.');
+    } else {
+      polaroidCropped = out;
+      toast(currentMode === 'bola_natal' ? 'Recorte 1:1 aplicado às 2 bolas de Natal (10×15).' : 'Recorte 1:1 aplicado à Polaroid 9×12.');
+    }
     closeCropModal();
     syncUi();
-    toast('Recorte 1:1 aplicado à Polaroid 9×12.');
   };
 
   function handlePhotoFile(f) {
     const r = new FileReader();
     r.onload = () => loadImgFromDataUrl(r.result, img => {
-      photoImg = img; polaroidCropped = null;
+      photoImg = img; polaroidCropped = null; clienteACropped = null;
       $('photoLabel').textContent = f.name;
       syncUi();
-      if (currentMode === 'polaroid') openCropModal();
+      if (currentMode === 'polaroid' || currentMode === 'bola_natal') openCropModal('main');
+      else if (currentMode === '3x4_cliente') openCropModal('cliente_a');
+    });
+    r.readAsDataURL(f);
+  }
+  function handlePhotoBFile(f) {
+    const r = new FileReader();
+    r.onload = () => loadImgFromDataUrl(r.result, img => {
+      photoBImg = img; clienteBCropped = null;
+      $('photoBLabel').textContent = f.name;
+      syncUi();
+      openCropModal('cliente_b');
     });
     r.readAsDataURL(f);
   }
@@ -1174,6 +1509,9 @@ export function buildStandaloneOfflineHtml(options: {
 
   $('photoDrop').onclick = () => $('filePhoto').click();
   $('filePhoto').onchange = e => { if (e.target.files[0]) handlePhotoFile(e.target.files[0]); e.target.value = ''; };
+  $('photoBDrop').onclick = () => $('filePhotoB').click();
+  $('filePhotoB').onchange = e => { if (e.target.files[0]) handlePhotoBFile(e.target.files[0]); e.target.value = ''; };
+  $('btnClearB').onclick = () => { photoBImg = null; clienteBCropped = null; $('photoBLabel').textContent = 'Enviar Foto B (recorte 3:4)'; syncUi(); };
   $('btnCalUpload').onclick = () => $('fileCal').click();
   $('fileCal').onchange = e => { if (e.target.files[0]) handleCalFile(e.target.files[0]); e.target.value = ''; };
   $('btnCalClear').onclick = () => {
@@ -1192,14 +1530,16 @@ export function buildStandaloneOfflineHtml(options: {
       calendarImg = makeFallbackCal(); syncUi();
     }
   };
-  $('btnClearPhoto').onclick = () => { photoImg = null; polaroidCropped = null; syncUi(); };
+  $('btnClearPhoto').onclick = () => { photoImg = null; polaroidCropped = null; clienteACropped = null; syncUi(); };
   $('btnSamplePhoto').onclick = () => {
     const s = modeSpec(currentMode);
     const c = document.createElement('canvas'); c.width = s.pw; c.height = s.ph;
     const x = c.getContext('2d'); x.fillStyle = '#E2E8F0'; x.fillRect(0, 0, s.pw, s.ph);
     x.fillStyle = '#334155'; x.beginPath(); x.ellipse(s.pw / 2, s.ph * 0.98, s.pw * 0.36, s.ph * 0.22, 0, Math.PI, Math.PI * 2); x.fill();
     x.fillStyle = '#F1C2A5'; x.beginPath(); x.ellipse(s.pw / 2, s.ph * 0.44, s.pw * 0.17, s.ph * 0.16, 0, 0, Math.PI * 2); x.fill();
-    photoImg = c; polaroidCropped = currentMode === 'polaroid' ? c : null;
+    photoImg = c;
+    polaroidCropped = (currentMode === 'polaroid' || currentMode === 'bola_natal') ? c : null;
+    clienteACropped = currentMode === '3x4_cliente' ? c : null;
     $('photoLabel').textContent = 'Foto Teste ' + s.short + ' (' + s.pw + '×' + s.ph + ')';
     syncUi();
   };
@@ -1218,6 +1558,10 @@ export function buildStandaloneOfflineHtml(options: {
     el.ondragleave = () => el.classList.remove('over');
     el.ondrop = e => { e.preventDefault(); el.classList.remove('over'); if (e.dataTransfer.files[0]) handlePhotoFile(e.dataTransfer.files[0]); };
   });
+
+  $('photoBDrop').ondragover = e => { e.preventDefault(); $('photoBDrop').classList.add('over'); };
+  $('photoBDrop').ondragleave = () => $('photoBDrop').classList.remove('over');
+  $('photoBDrop').ondrop = e => { e.preventDefault(); $('photoBDrop').classList.remove('over'); if (e.dataTransfer.files[0]) handlePhotoBFile(e.dataTransfer.files[0]); };
 
   function toSheetPt(cx, cy) {
     const r = canvas.getBoundingClientRect();
@@ -1252,7 +1596,17 @@ export function buildStandaloneOfflineHtml(options: {
     for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     const blob = new Blob([arr], { type: 'image/jpeg' });
     const d = new Date(), p = n => String(n).padStart(2, '0');
-    const prefix = currentMode === '5x5' ? '5x5_10x15' : currentMode === '5x7' ? '5x7_10x15' : currentMode === 'polaroid' ? 'polaroid_9x12' : '3x4_calendario';
+    const prefix = currentMode === '5x5'
+      ? '5x5_10x15'
+      : currentMode === '5x7'
+        ? '5x7_10x15'
+        : currentMode === 'polaroid'
+          ? 'polaroid_9x12'
+          : currentMode === 'bola_natal'
+            ? 'bola_natal_10x15'
+            : currentMode === '3x4_cliente'
+              ? (cfg().clienteChaveiroMode ? 'chaveiro_10x15' : '3x4_cliente_10x15')
+              : '3x4_calendario';
     const name = prefix + '_' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' + p(d.getHours()) + '-' + p(d.getMinutes()) + '.jpg';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

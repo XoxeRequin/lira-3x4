@@ -16,9 +16,15 @@ export const PHOTO_5X5_H = 1500; // 5.00 cm @ 300 ppcm
 export const PHOTO_5X7_W = 1500; // 5.00 cm @ 300 ppcm
 export const PHOTO_5X7_H = 2100; // 7.00 cm @ 300 ppcm
 
-export const PHOTO_POLAROID_DEFAULT_CM = 7.8; // 2340 × 2340 px (margins 0.60 cm = 180 px)
-export const PHOTO_POLAROID_W = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2340 px
-export const PHOTO_POLAROID_H = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2340 px
+export const PHOTO_POLAROID_DEFAULT_CM = 7.55; // 2265 × 2265 px (margins 0.725 cm = 218 px)
+export const PHOTO_POLAROID_W = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2265 px
+export const PHOTO_POLAROID_H = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); // 2265 px
+
+export const BOLA_NATAL_PRESET_CMS = [6, 6.5, 7] as const;
+export const BOLA_NATAL_DEFAULT_SIZE_CM = 6.5; // 1950 px @ 300 ppcm
+export const BOLA_NATAL_DEFAULT_GAP_CM = 0.5;  // 150 px @ 300 ppcm
+export const BOLA_NATAL_MIN_SIZE_CM = 4.0;
+export const BOLA_NATAL_MAX_SIZE_CM = 7.4;
 
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
@@ -28,7 +34,7 @@ export const POLAROID_SVG_VIEWBOX_H = 340.16; // 12.00 cm in pt
 
 export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_f53459db.png`;
 
-export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid';
+export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid' | 'bola_natal' | '3x4_cliente';
 
 export type PolaroidFontFamily = string;
 
@@ -95,6 +101,18 @@ export const EDITOR_MODES: {
     shortLabel: 'Polaroid',
     description: 'Folha 9×12 cm · foto 1:1 centralizada e legenda',
   },
+  {
+    id: 'bola_natal',
+    label: 'Bola de Natal (10×15)',
+    shortLabel: 'Bola de Natal',
+    description: '2 fotos 1:1 duplicadas (6 / 6,5 / 7 cm) · guia circular',
+  },
+  {
+    id: '3x4_cliente',
+    label: '3×4 (enviado pelo cliente)',
+    shortLabel: '3×4 Cliente',
+    description: '9 fotos 3×4 cm (3×3) · recorte 3:4 e modo Chaveiro (5+4)',
+  },
 ];
 
 export const STORAGE_KEYS = {
@@ -142,6 +160,30 @@ export interface LayoutConfig {
   polaroidFontSizeMm: number;
   polaroidTextColor: string;
   polaroidCaptionOffsetYMm: number;
+
+  // Bola de Natal 10x15 settings — used only in 'bola_natal'
+  bolaSizeCm: number;
+  bolaGapCm: number;
+
+  // 3x4 (enviado pelo cliente) settings — used only in '3x4_cliente'
+  clienteChaveiroMode: boolean;
+  clienteSwapCounts: boolean; // false = A(5) + B(4), true = A(4) + B(5)
+}
+
+export interface ChaveiroPhotoSlot {
+  fileName: string;
+  sourceImg: CanvasImageSource;
+  sourceDimensions: { w: number; h: number };
+  objectUrl: string;
+  cropZoom: number;
+  cropOffset: { x: number; y: number };
+}
+
+export interface ChaveiroBulkItem {
+  id: string;
+  photoA: ChaveiroPhotoSlot | null;
+  photoB: ChaveiroPhotoSlot | null;
+  swapCounts: boolean; // false = A(5) + B(4), true = A(4) + B(5)
 }
 
 export interface PolaroidBulkItem {
@@ -195,6 +237,12 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
   polaroidFontSizeMm: 5.5,
   polaroidTextColor: '#18181B',
   polaroidCaptionOffsetYMm: 0,
+
+  bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
+  bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
+
+  clienteChaveiroMode: false,
+  clienteSwapCounts: false,
 };
 
 export const SVG_DEFAULT_5X5_CONFIG: LayoutConfig = {
@@ -223,7 +271,7 @@ export const SVG_DEFAULT_POLAROID_CONFIG: LayoutConfig = {
   gridGapVMm: 0,
   showMiniPhoto: false,
   cutLinesMode: 'preview',
-  polaroidPhotoSizeCm: PHOTO_POLAROID_DEFAULT_CM, // 7.80 cm = 2340 px
+  polaroidPhotoSizeCm: PHOTO_POLAROID_DEFAULT_CM, // 7.55 cm = 2265 px
   polaroidCaption: '',
   polaroidFont: 'Caveat',
   polaroidFontSizeMm: 5.5,
@@ -231,10 +279,38 @@ export const SVG_DEFAULT_POLAROID_CONFIG: LayoutConfig = {
   polaroidCaptionOffsetYMm: 0,
 };
 
+export const SVG_DEFAULT_BOLA_NATAL_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  orientation: 'portrait',
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+  cutLinesMode: 'preview',
+  bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
+  bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
+};
+
+export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  orientation: 'portrait',
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 10 / PPMM, // 0.33 mm -> 10 px
+  gridGapVMm: 8 / PPMM,  // 0.27 mm -> 8 px
+  showMiniPhoto: false,
+  cutLinesMode: 'preview',
+  clienteChaveiroMode: false,
+  clienteSwapCounts: false,
+};
+
 export function getDefaultConfigForMode(mode: EditorMode): LayoutConfig {
   if (mode === '5x5') return { ...SVG_DEFAULT_5X5_CONFIG };
   if (mode === '5x7') return { ...SVG_DEFAULT_5X7_CONFIG };
   if (mode === 'polaroid') return { ...SVG_DEFAULT_POLAROID_CONFIG };
+  if (mode === 'bola_natal') return { ...SVG_DEFAULT_BOLA_NATAL_CONFIG };
+  if (mode === '3x4_cliente') return { ...SVG_DEFAULT_3X4_CLIENTE_CONFIG };
   return { ...SVG_DEFAULT_CONFIG };
 }
 
@@ -257,7 +333,8 @@ export function getSheetDimensions(
   const isPolaroid = mode === 'polaroid';
   const portraitW = isPolaroid ? SHEET_POLAROID_W : SHEET_PORTRAIT_W;
   const portraitH = isPolaroid ? SHEET_POLAROID_H : SHEET_PORTRAIT_H;
-  const isLandscape = orientation === 'landscape';
+  const isLandscape =
+    mode !== 'bola_natal' && mode !== '3x4_cliente' && orientation === 'landscape';
   const portraitCmLabel = isPolaroid ? '9×12' : '10×15';
   const landscapeCmLabel = isPolaroid ? '12×9' : '15×10';
   return {
@@ -316,11 +393,39 @@ export function getModeGridSpec(mode: EditorMode): ModeGridSpec {
     return {
       cols: 1,
       rows: 1,
-      baseX: 180,
-      baseY: 630,
+      baseX: 218,
+      baseY: 668,
       photoW: PHOTO_POLAROID_W,
       photoH: PHOTO_POLAROID_H,
       labelShort: 'Polaroid',
+    };
+  }
+  if (mode === 'bola_natal') {
+    const sizePx = Math.round(BOLA_NATAL_DEFAULT_SIZE_CM * PPCM);
+    const gapPx = Math.round(BOLA_NATAL_DEFAULT_GAP_CM * PPCM);
+    return {
+      cols: 1,
+      rows: 2,
+      baseX: Math.round((SHEET_PORTRAIT_W - sizePx) / 2),
+      baseY: Math.round((SHEET_PORTRAIT_H - (2 * sizePx + gapPx)) / 2),
+      photoW: sizePx,
+      photoH: sizePx,
+      labelShort: 'Bola de Natal',
+    };
+  }
+  if (mode === '3x4_cliente') {
+    const gapX = 10;
+    const gapY = 8;
+    const totalW = 3 * PHOTO_3X4_W + 2 * gapX;
+    const totalH = 3 * PHOTO_3X4_H + 2 * gapY;
+    return {
+      cols: 3,
+      rows: 3,
+      baseX: Math.round((SHEET_PORTRAIT_W - totalW) / 2),
+      baseY: Math.round((SHEET_PORTRAIT_H - totalH) / 2),
+      photoW: PHOTO_3X4_W,
+      photoH: PHOTO_3X4_H,
+      labelShort: '3×4 Cliente',
     };
   }
   return {

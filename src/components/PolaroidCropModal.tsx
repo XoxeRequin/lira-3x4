@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Maximize, Minimize, Move, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { clampAspectCropOffset, getAspectCoverZoom } from '../utils/canvasRenderer';
 
 interface PolaroidCropModalProps {
   isOpen: boolean;
   sourceImg: CanvasImageSource | null;
   fileName?: string | null;
+  title?: string;
+  aspectRatio?: { w: number; h: number };
   initialZoom?: number;
   initialOffset?: { x: number; y: number };
   onCancel: () => void;
@@ -14,8 +17,7 @@ interface PolaroidCropModalProps {
   ) => void;
 }
 
-const PREVIEW_SIZE = 380;
-const OUTPUT_SIZE = 2400; // >= 2340 px @ 300 ppcm for lossless Polaroid print quality
+const MIN_ZOOM = 0.35;
 
 function getImgSize(img: CanvasImageSource | null): { w: number; h: number } {
   if (!img) return { w: 0, h: 0 };
@@ -35,11 +37,24 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   isOpen,
   sourceImg,
   fileName,
+  title = 'Recorte Quadrado 1:1 (Polaroid)',
+  aspectRatio,
   initialZoom,
   initialOffset,
   onCancel,
   onConfirm,
 }) => {
+  const ratioW = aspectRatio?.w ?? 1;
+  const ratioH = aspectRatio?.h ?? 1;
+  const ratioLabel = ratioW === ratioH ? '1:1' : `${ratioW}:${ratioH}`;
+  const isPortraitRatio = ratioH > ratioW;
+
+  // Preview canvas pixel box (logical px before DPR) and lossless print output size
+  const previewW = isPortraitRatio ? 300 : 380;
+  const previewH = Math.round(previewW * (ratioH / ratioW));
+  const outputW = ratioW === ratioH ? 2400 : 1800; // 1800×2400 = 2× of 900×1200 @ 300 ppcm
+  const outputH = Math.round(outputW * (ratioH / ratioW));
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{
     active: boolean;
@@ -49,24 +64,44 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
     originY: number;
   }>({ active: false, startX: 0, startY: 0, originX: 0, originY: 0 });
 
-  // zoom = 1.0 means "contain fit" (entire photo visible inside 1:1 square with white borders on shorter sides).
-  // zoom < 1.0 zooms out even further with white borders on all 4 sides.
-  const [zoom, setZoom] = useState(initialZoom ?? 1.0);
-  const [offset, setOffset] = useState(initialOffset ?? { x: 0, y: 0 }); // Normalized relative to square size (-1..1+)
-
   const { w: srcW, h: srcH } = getImgSize(sourceImg);
-  const coverZoom =
-    srcW > 0 && srcH > 0 ? Math.max(srcW, srcH) / Math.min(srcW, srcH) : 1;
+  const coverZoom = getAspectCoverZoom(srcW, srcH, ratioW, ratioH);
+  const maxZoom = Math.max(3.5, Number((coverZoom + 1.5).toFixed(2)));
 
-  // Initialize framing whenever modal opens
+  // zoom = 1.0 means "contain fit" (entire photo visible with symmetric white borders).
+  // zoom = coverZoom means "cover fill" (default: fills frame with zero white borders).
+  const [zoom, setZoom] = useState(initialZoom ?? coverZoom);
+  const [offset, setOffset] = useState(() =>
+    clampAspectCropOffset(
+      srcW,
+      srcH,
+      ratioW,
+      ratioH,
+      initialZoom ?? coverZoom,
+      initialOffset ?? { x: 0, y: 0 }
+    )
+  );
+
+  // Initialize framing whenever modal opens: default to "Preencher X:Y" (cover)
   useEffect(() => {
-    if (isOpen) {
-      setZoom(initialZoom ?? 1.0);
-      setOffset(initialOffset ? { ...initialOffset } : { x: 0, y: 0 });
+    if (isOpen && sourceImg) {
+      const dims = getImgSize(sourceImg);
+      const exactCover = getAspectCoverZoom(dims.w, dims.h, ratioW, ratioH);
+      const nextZoom = initialZoom ?? exactCover;
+      const clampedOffset = clampAspectCropOffset(
+        dims.w,
+        dims.h,
+        ratioW,
+        ratioH,
+        nextZoom,
+        initialOffset ?? { x: 0, y: 0 }
+      );
+      setZoom(nextZoom);
+      setOffset(clampedOffset);
     }
-  }, [isOpen, sourceImg, initialZoom, initialOffset]);
+  }, [isOpen, sourceImg, ratioW, ratioH, initialZoom, initialOffset]);
 
-  // Keyboard Escape / Enter support
+  // Keyboard Escape support
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -79,25 +114,39 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onCancel]);
 
+  const applyZoom = useCallback(
+    (nextZoomRaw: number) => {
+      const clampedZoom = Math.max(MIN_ZOOM, Math.min(maxZoom, nextZoomRaw));
+      setZoom(clampedZoom);
+      setOffset((prev) =>
+        clampAspectCropOffset(srcW, srcH, ratioW, ratioH, clampedZoom, prev)
+      );
+    },
+    [maxZoom, srcW, srcH, ratioW, ratioH]
+  );
+
   const drawCrop = useCallback(
     (
       ctx: CanvasRenderingContext2D,
-      size: number,
+      boxW: number,
+      boxH: number,
       img: CanvasImageSource,
       z: number,
       off: { x: number; y: number }
     ) => {
       const { w, h } = getImgSize(img);
+      const clamped = clampAspectCropOffset(w, h, boxW, boxH, z, off);
+
       ctx.save();
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, size, size);
+      ctx.fillRect(0, 0, boxW, boxH);
 
       if (w > 0 && h > 0) {
-        const baseScale = size / Math.max(w, h);
-        const drawW = w * baseScale * z;
-        const drawH = h * baseScale * z;
-        const dx = (size - drawW) / 2 + off.x * size;
-        const dy = (size - drawH) / 2 + off.y * size;
+        const containScale = Math.min(boxW / w, boxH / h);
+        const drawW = w * containScale * z;
+        const drawH = h * containScale * z;
+        const dx = (boxW - drawW) / 2 + clamped.x * boxW;
+        const dy = (boxH - drawH) / 2 + clamped.y * boxH;
 
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -114,27 +163,45 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const target = Math.round(PREVIEW_SIZE * dpr);
-    if (canvas.width !== target || canvas.height !== target) {
-      canvas.width = target;
-      canvas.height = target;
+    const targetW = Math.round(previewW * dpr);
+    const targetH = Math.round(previewH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawCrop(ctx, target, sourceImg, zoom, offset);
-  }, [isOpen, sourceImg, zoom, offset, drawCrop]);
+    drawCrop(ctx, targetW, targetH, sourceImg, zoom, offset);
+  }, [isOpen, sourceImg, previewW, previewH, zoom, offset, drawCrop]);
 
   if (!isOpen || !sourceImg) return null;
 
+  const isFillActive = Math.abs(zoom - coverZoom) < 0.015;
+  const isFitActive = !isFillActive && Math.abs(zoom - 1.0) < 0.015;
+
+  const containScaleNorm =
+    srcW && srcH ? Math.min(ratioW / srcW, ratioH / srcH) : 1;
+  const canPanX = (srcW * containScaleNorm * zoom) / ratioW > 1 + 1e-6;
+  const canPanY = (srcH * containScaleNorm * zoom) / ratioH > 1 + 1e-6;
+  const canPan = canPanX || canPanY;
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !canPan) return;
+    const clampedStart = clampAspectCropOffset(
+      srcW,
+      srcH,
+      ratioW,
+      ratioH,
+      zoom,
+      offset
+    );
     dragRef.current = {
       active: true,
       startX: e.clientX,
       startY: e.clientY,
-      originX: offset.x,
-      originY: offset.y,
+      originX: clampedStart.x,
+      originY: clampedStart.y,
     };
     canvas.setPointerCapture(e.pointerId);
   };
@@ -142,13 +209,14 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!dragRef.current.active || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
-    if (!rect.width) return;
+    if (!rect.width || !rect.height) return;
     const deltaX = (e.clientX - dragRef.current.startX) / rect.width;
     const deltaY = (e.clientY - dragRef.current.startY) / rect.height;
-    setOffset({
-      x: Math.max(-1.2, Math.min(1.2, dragRef.current.originX + deltaX)),
-      y: Math.max(-1.2, Math.min(1.2, dragRef.current.originY + deltaY)),
+    const nextOffset = clampAspectCropOffset(srcW, srcH, ratioW, ratioH, zoom, {
+      x: dragRef.current.originX + deltaX,
+      y: dragRef.current.originY + deltaY,
     });
+    setOffset(nextOffset);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -165,18 +233,26 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const step = e.deltaY < 0 ? 0.08 : -0.08;
-    setZoom((prev) => Number(Math.max(0.35, Math.min(3.5, prev + step)).toFixed(2)));
+    applyZoom(Number((zoom + step).toFixed(2)));
   };
 
   const handleConfirm = () => {
+    const clampedOffset = clampAspectCropOffset(
+      srcW,
+      srcH,
+      ratioW,
+      ratioH,
+      zoom,
+      offset
+    );
     const out = document.createElement('canvas');
-    out.width = OUTPUT_SIZE;
-    out.height = OUTPUT_SIZE;
+    out.width = outputW;
+    out.height = outputH;
     const ctx = out.getContext('2d');
     if (ctx) {
-      drawCrop(ctx, OUTPUT_SIZE, sourceImg, zoom, offset);
+      drawCrop(ctx, outputW, outputH, sourceImg, zoom, clampedOffset);
     }
-    onConfirm(out, { zoom, offset: { ...offset } });
+    onConfirm(out, { zoom, offset: clampedOffset });
   };
 
   return (
@@ -195,11 +271,11 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
         <div className="px-4 py-3 border-b border-[#232832] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 id="polaroid-crop-title" className="text-sm font-semibold text-zinc-100">
-              Recorte Quadrado 1:1 (Polaroid)
+              {title}
             </h2>
             <p className="text-[11px] text-zinc-400 truncate mt-0.5">
               {fileName ? `${fileName} · ` : ''}
-              Arraste para mover · áreas vazias ficam brancas (#FFFFFF)
+              Bordas brancas travadas no centro (sem assimetria)
             </p>
           </div>
           <button
@@ -212,16 +288,24 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
           </button>
         </div>
 
-        {/* Square Crop Stage */}
+        {/* Crop Stage */}
         <div className="p-4 flex flex-col items-center gap-4 bg-[#0B0D10]">
-          <div className="relative w-full max-w-[360px] aspect-square rounded-lg overflow-hidden ring-1 ring-white/15 shadow-lg bg-white">
+          <div
+            className="relative w-full rounded-lg overflow-hidden ring-1 ring-white/15 shadow-lg bg-white"
+            style={{
+              maxWidth: isPortraitRatio ? '285px' : '360px',
+              aspectRatio: `${ratioW} / ${ratioH}`,
+            }}
+          >
             <canvas
               ref={canvasRef}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onWheel={handleWheel}
-              className="w-full h-full block cursor-grab active:cursor-grabbing touch-none"
+              className={`w-full h-full block touch-none ${
+                canPan ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+              }`}
             />
             {/* Subtle rule-of-thirds overlay */}
             <div
@@ -234,37 +318,39 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
             />
           </div>
 
-          {/* Quick Fit Buttons */}
+          {/* Quick Fit Buttons: Preencher X:Y (primary/default) first, Encaixar Tudo second */}
           <div className="w-full max-w-[360px] grid grid-cols-2 gap-2">
             <button
               type="button"
+              aria-pressed={isFillActive}
               onClick={() => {
-                setZoom(1.0);
+                setZoom(coverZoom);
                 setOffset({ x: 0, y: 0 });
               }}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                Math.abs(zoom - 1.0) < 0.02
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/45'
-                  : 'bg-[#161A22] text-zinc-200 border-[#2A303D] hover:bg-[#1E232D]'
-              }`}
-            >
-              <Minimize className="w-3.5 h-3.5" />
-              <span>Encaixar Tudo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setZoom(Number(coverZoom.toFixed(2)));
-                setOffset({ x: 0, y: 0 });
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                Math.abs(zoom - coverZoom) < 0.03 && coverZoom > 1.02
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/45'
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                isFillActive
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/70 ring-1 ring-amber-400/40'
                   : 'bg-[#161A22] text-zinc-200 border-[#2A303D] hover:bg-[#1E232D]'
               }`}
             >
               <Maximize className="w-3.5 h-3.5" />
-              <span>Preencher 1:1</span>
+              <span>Preencher {ratioLabel}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={isFitActive}
+              onClick={() => {
+                setZoom(1.0);
+                setOffset({ x: 0, y: 0 });
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                isFitActive
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/70 ring-1 ring-amber-400/40'
+                  : 'bg-[#161A22] text-zinc-300 border-[#2A303D] hover:bg-[#1E232D]'
+              }`}
+            >
+              <Minimize className="w-3.5 h-3.5" />
+              <span>Encaixar Tudo</span>
             </button>
           </div>
 
@@ -282,9 +368,7 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  setZoom((z) => Number(Math.max(0.35, z - 0.1).toFixed(2)))
-                }
+                onClick={() => applyZoom(Number((zoom - 0.1).toFixed(2)))}
                 title="Diminuir zoom"
                 className="p-1.5 rounded bg-[#161A22] hover:bg-[#222834] border border-[#2A303D] text-zinc-300 cursor-pointer"
               >
@@ -292,18 +376,16 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
               </button>
               <input
                 type="range"
-                min={0.35}
-                max={3.5}
+                min={MIN_ZOOM}
+                max={maxZoom}
                 step={0.01}
                 value={zoom}
-                onChange={(e) => setZoom(parseFloat(e.target.value))}
+                onChange={(e) => applyZoom(parseFloat(e.target.value))}
                 className="flex-1"
               />
               <button
                 type="button"
-                onClick={() =>
-                  setZoom((z) => Number(Math.min(3.5, z + 0.1).toFixed(2)))
-                }
+                onClick={() => applyZoom(Number((zoom + 0.1).toFixed(2)))}
                 title="Aumentar zoom"
                 className="p-1.5 rounded bg-[#161A22] hover:bg-[#222834] border border-[#2A303D] text-zinc-300 cursor-pointer"
               >
@@ -328,7 +410,7 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-lg transition-colors cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>Aplicar Recorte 1:1</span>
+            <span>Aplicar Recorte {ratioLabel}</span>
           </button>
         </div>
       </div>
